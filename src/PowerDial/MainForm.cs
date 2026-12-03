@@ -1082,23 +1082,37 @@ namespace PowerDial
             // column on its own, so for a split second the window showed half of one page
             // over half of another. Freeze drawing and layout for the whole switch, then
             // paint the finished page once.
-            bool frozen = _root.IsHandleCreated;
-            if (frozen) SendMessage(_root.Handle, WmSetRedraw, IntPtr.Zero, IntPtr.Zero);
-            _root.SuspendLayout();
+            FreezeColumn();
             try { ShowPageCore(key); }
             finally
             {
-                _root.ResumeLayout(true);
                 _root.AutoScrollPosition = Point.Empty;
-                if (frozen)
-                {
-                    SendMessage(_root.Handle, WmSetRedraw, new IntPtr(1), IntPtr.Zero);
-                    _root.Invalidate(true);
-                    _root.Update();
-                }
+                ThawColumn();
             }
         }
 
+        /// <summary>
+        /// Stop the column laying out and painting until the matching ThawColumn, which
+        /// lays it out once and paints the result once. Nested calls count, so ShowPage
+        /// can call Relayout inside its own freeze without Relayout thawing it early.
+        /// </summary>
+        void FreezeColumn()
+        {
+            if (_frozen++ == 0 && _root.IsHandleCreated)
+                SendMessage(_root.Handle, WmSetRedraw, IntPtr.Zero, IntPtr.Zero);
+            _root.SuspendLayout();
+        }
+
+        void ThawColumn()
+        {
+            _root.ResumeLayout(true);
+            if (--_frozen > 0 || !_root.IsHandleCreated) return;
+            SendMessage(_root.Handle, WmSetRedraw, new IntPtr(1), IntPtr.Zero);
+            _root.Invalidate(true);
+            _root.Update();
+        }
+
+        int _frozen;
         const int WmSetRedraw = 0x000B;
 
         [DllImport("user32.dll")]
@@ -1178,6 +1192,10 @@ namespace PowerDial
             _root.Size = new Size(Math.Max(80, ClientSize.Width - Rail),
                                   Math.Max(80, ClientSize.Height - _chrome.Height));
 
+            // Sized first, so the refreshes below measure their text at the width the page
+            // will be shown at - Relayout only sizes the page that is open.
+            Relayout();
+
             // RefreshBasic fills the three Results cards and the result line on Overview -
             // one pass over the history serves all four. It is a page switch, not the poll,
             // so the file read is cheap enough to do here.
@@ -1188,7 +1206,6 @@ namespace PowerDial
             else if (key == "charge") { RefreshHistory(true); RefreshSessions(); RefreshBatteryCare(); }
             else if (key == "health") RefreshAnalytics();
             else if (key == "advanced") RefreshBatteryTools();
-            Relayout();
             _root.AutoScrollPosition = Point.Empty;
         }
 
@@ -2493,7 +2510,19 @@ namespace PowerDial
         void Relayout()
         {
             if (_root == null) return;
+            FreezeColumn();
+            try { RelayoutCore(); }
+            finally { ThawColumn(); }
+        }
 
+        /// <summary>
+        /// Size the column to the window. Runs on every step of a resize drag, so it sizes
+        /// only the page that is open: every card refits its text when its width changes,
+        /// and doing that for all forty - most of them on hidden pages - on every step is
+        /// what made resizing stutter. A hidden page is sized when ShowPage opens it.
+        /// </summary>
+        void RelayoutCore()
+        {
             // Everything to the right of the sidebar is the page, so the column measures
             // against what is left of the window rather than the whole of it.
             bool compact = ClientSize.Width < W + Rail + 34;
@@ -2539,13 +2568,18 @@ namespace PowerDial
             _wattsStrip.Width = w;
             _readout.Left = Chrome + extra / 2;
             if (_pageTitle != null) { _pageTitle.Width = w; _pageTitle.Fit(); }
-            foreach (ModeCard mc in _modeCards) mc.Width = w;
-            ReflowModeCards();
+            if (_page == "modes")
+            {
+                foreach (ModeCard mc in _modeCards) mc.Width = w;
+                ReflowModeCards();
+            }
             _wattsStrip.Left = _readout.Left;
 
             foreach (Control c in _root.Controls)
             {
                 if (c == null) continue;
+                string home;
+                if (_home.TryGetValue(c, out home) && home != EveryPage && home != _page) continue;
                 // a button keeps the width its label needs - stretching Run as admin
                 // across the whole column made it look like the primary action
                 if (c is PillButton) continue;
@@ -2566,8 +2600,6 @@ namespace PowerDial
 
             if (_watchList != null)
                 foreach (Control line in _watchList.Controls) line.Width = _watchList.Width;
-
-            _root.PerformLayout();
         }
 
         /// <summary>

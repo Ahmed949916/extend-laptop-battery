@@ -215,7 +215,6 @@ namespace PowerDial
                 // of these samples, so thinning them out would cost the measurement.
                 CheckMonitorGap();
                 _bat.Poll();
-                UpdateChargeLimit();
                 CheckPowerSource();
                 PushSample();
 
@@ -293,7 +292,6 @@ namespace PowerDial
             if (startup != null) startup("Checking battery and app activity", 3);
             int pruned = History.Prune();
             _bat.Poll();
-            UpdateChargeLimit();
             _procs = _procWatch.Sample();
             LoadValues();
             RefreshReadout();
@@ -346,6 +344,7 @@ namespace PowerDial
             CenterToScreen();
             Relayout();
             ListenForRelaunch();
+            StartChargeLimitChecks();
 
             // AutoScroll parks itself on whichever control takes focus, which pushed the
             // header card above the fold. Resetting inline is too early - the flow panel
@@ -2415,12 +2414,13 @@ namespace PowerDial
         /// so every card, label and button is already handled. These are not controls -
         /// they are components and kernel objects that nothing else releases: the WMI
         /// searchers inside <see cref="BatteryMonitor"/>, the tray icon, the named event the
-        /// relaunch thread waits on, and three timers.
+        /// relaunch thread waits on, and the timers.
         /// </summary>
         protected override void Dispose(bool disposing)
         {
             if (disposing)
             {
+                DisposeChargeLimitChecks();
                 if (_poll != null) { _poll.Stop(); _poll.Dispose(); }
                 if (_commit != null) { _commit.Stop(); _commit.Dispose(); }
                 if (_tick != null) { _tick.Stop(); _tick.Dispose(); }
@@ -2903,6 +2903,7 @@ namespace PowerDial
             _quitting = true;
             if (_wake != null) { try { _wake.Set(); } catch (Exception) { } }
             History.SaveOffenders();
+            DisposeChargeLimitChecks();
             ReleaseChargeLimit();
             if (_tray != null) _tray.Visible = false;
 
@@ -4014,13 +4015,7 @@ namespace PowerDial
         {
             try
             {
-                // --wait, because the new copy starts before this one has exited and
-                // would otherwise lose the single-instance race and quit without a word.
-                ProcessStartInfo psi = new ProcessStartInfo(Application.ExecutablePath);
-                psi.Arguments = "--wait";
-                psi.UseShellExecute = true;
-                psi.Verb = "runas";
-                Process.Start(psi);
+                Program.StartElevated();
                 if (_tray != null) _tray.Visible = false;
                 Application.Exit();
             }
@@ -4123,6 +4118,7 @@ namespace PowerDial
             _poll.Stop();
             _tick.Stop();
             _commit.Stop();
+            _chargeLimitPoll?.Stop();
 
             // ---- settings first, and verified ----
             int failed;
@@ -4133,6 +4129,7 @@ namespace PowerDial
             {
                 _poll.Start();
                 _tick.Start();
+                StartChargeLimitChecks();
                 MessageBox.Show(
                     failed + " setting(s) could not be written back, so nothing has been " +
                     "deleted.\n\nThe restore point is still here, which means you can still " +
@@ -4149,6 +4146,7 @@ namespace PowerDial
             {
                 _poll.Start();
                 _tick.Start();
+                StartChargeLimitChecks();
                 ShowLog();
                 return;
             }

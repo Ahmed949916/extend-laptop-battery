@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace PowerDial
@@ -9,6 +10,13 @@ namespace PowerDial
     {
         BatteryCareCard _careCard;
         ChargeLimitCard _chargeLimit;
+        Timer _chargeLimitPoll;
+        string _lastChargeLimitIssue;
+        bool _dischargingToLimit;
+        long _dischargeAcDeadline;
+        const int ChargeLimitPollMs = 5000;
+        const int PowerBroadcast = 0x0218, PowerSuspend = 0x0004, PowerStatusChanged = 0x000A, ResumeAutomatic = 0x0012;
+        const uint Continuous = 0x80000000, SystemRequired = 0x00000001;
         int _careVersion = -1;
         long _careMinute = -1;
         ChargeExposure _careExposure = new ChargeExposure();
@@ -26,6 +34,13 @@ namespace PowerDial
                 _root.Controls.Add(_chargeLimit);
                 _chargeLimit.Apply.Click += (s, e) => { if (SaveChargeRange()) UpdateChargeLimit(); };
                 _chargeLimit.Toggle.Click += (s, e) => ToggleChargeLimit();
+                _chargeLimit.Discharge.Click += (s, e) => ToggleDischarge();
+                _chargeLimitPoll = new Timer { Interval = ChargeLimitPollMs };
+                _chargeLimitPoll.Tick += (s, e) =>
+                {
+                    _chargeLimitPoll.Interval = ChargeLimitPollMs;
+                    UpdateChargeLimit();
+                };
             }
             _root.Controls.Add(_careCard);
             _root.Controls.SetChildIndex(_careCard, _root.Controls.GetChildIndex(_cardHealth) + 1);
@@ -51,9 +66,13 @@ namespace PowerDial
 
         void ToggleChargeLimit()
         {
-            if ((!_elevated || !Config.Current.OmenChargeLimitEnabled) && !SaveChargeRange()) return;
-            if (!_elevated) { RelaunchElevated(); return; }
             var config = Config.Current;
+            if (!_elevated && OmenChargeControl.NeedsControl(config))
+            {
+                RelaunchElevated();
+                return;
+            }
+            if (!config.OmenChargeLimitEnabled && !SaveChargeRange()) return;
             config.OmenChargeLimitEnabled = !config.OmenChargeLimitEnabled;
             if (!Config.TrySave())
             {
@@ -61,91 +80,199 @@ namespace PowerDial
                 _chargeLimit.Status.Text = "Could not save the charge limit setting.";
                 return;
             }
-            _bat.Poll();
             UpdateChargeLimit();
+            if (!_elevated) RelaunchElevated();
         }
 
-        bool ReleaseChargeLimit()
+        bool ReleaseChargeLimit() => ReleaseChargeLimit(BatteryMonitor.ReadChargeStatus().OnAc);
+
+        bool ReleaseChargeLimit(bool onAc)
         {
-            if (!Config.Current.OmenPauseOwned) return true;
+            var config = Config.Current;
+            if (!config.OmenPauseOwned && !config.OmenDischargeOwned) return true;
             try
             {
-                if (_chargeLimit?.Status == null || !_elevated || !_bat.StatusValid || !_bat.OnAc)
-                    throw new InvalidOperationException("Reconnect AC and run PowerDial as administrator to restore charging.");
-                byte mode = OmenChargeControl.ReadMode();
-                if (mode == 4)
+                if (_chargeLimit == null || !_elevated)
+                    throw new InvalidOperationException("Run PowerDial as administrator to restore charging.");
+                if (config.OmenDischargeOwned)
                 {
-                    OmenChargeControl.SetPaused(false);
-                    mode = OmenChargeControl.ReadMode();
+                    StopDischarge(config, hold: false);
+                    return true;
                 }
-                if (mode > 1) throw new InvalidOperationException("Automatic charging is awaiting confirmation.");
-                Config.Current.OmenPauseOwned = false;
-                if (!Config.TrySave())
-                {
-                    Config.Current.OmenPauseOwned = true;
-                    throw new IOException("Could not save charging recovery.");
-                }
+                if (!onAc) throw new InvalidOperationException("Reconnect AC to restore charging.");
+                OmenChargeControl.Release(config, OmenChargeControl.ReadMode, OmenChargeControl.SetPaused, Config.TrySave);
                 return true;
             }
             catch (Exception ex)
             {
-                string message = "Charging recovery pending. " + ex.Message;
-                if (_chargeLimit?.Status != null && _chargeLimit.Status.Text != message)
-                {
-                    _chargeLimit.Status.Text = message;
-                    Log(message);
-                }
+                SetChargeLimitStatus("Charging recovery pending. " + ex.Message, issue: true);
                 return false;
             }
         }
 
         void UpdateChargeLimit()
         {
-            if (_chargeLimit?.Status == null) return;
-            _chargeLimit.ShowCharge(_bat.StatusValid ? _bat.PercentOfFull : null);
+            if (_chargeLimit == null || _quitting) return;
+            var power = BatteryMonitor.ReadChargeStatus();
+            _chargeLimit.ShowCharge(power.Percent);
             var config = Config.Current;
-            var status = _chargeLimit.Status;
-            _chargeLimit.Toggle.Text = !_elevated ? "Run as administrator" :
+            _chargeLimit.Toggle.Text = !_elevated && OmenChargeControl.NeedsControl(config) ? "Run as administrator" :
                 config.OmenChargeLimitEnabled ? "Disable charge limit" : "Enable charge limit";
+            if (_tray != null)
+                _tray.Text = !_elevated && OmenChargeControl.NeedsControl(config)
+                    ? "PowerDial - charge control needs administrator access" : "PowerDial";
+            _chargeLimit.Discharge.Text = _dischargingToLimit ? "Stop discharging" : $"Discharge to {config.PauseChargePercent}%";
+            _chargeLimit.Discharge.Enabled = _elevated && (_dischargingToLimit ||
+                OmenChargeControl.CanStartDischarge(config, power.OnAc, power.Percent));
+            if (config.OmenDischargeOwned && _elevated)
+            {
+                UpdateDischarge(config, power.OnAc, power.Percent);
+                return;
+            }
             if (!config.OmenChargeLimitEnabled)
             {
-                if (ReleaseChargeLimit()) status.Text = "Charge limit off.";
+                if (ReleaseChargeLimit(power.OnAc)) SetChargeLimitStatus("Charge limit off.");
                 return;
             }
-            if (!_elevated || !_bat.StatusValid || !_bat.OnAc)
+            if (!_elevated)
             {
-                status.Text = !_elevated ? "Charge limit needs administrator access." :
-                    "Charge limit waiting for AC power and a valid battery reading.";
+                SetChargeLimitStatus("Charge limit needs administrator access.", issue: true);
                 return;
             }
-            if (!OmenChargeControl.ShouldHold(config.OmenPauseOwned, _bat.PercentOfFull, config.ResumeChargePercent, config.PauseChargePercent))
+            if (!power.OnAc || !power.Percent.HasValue)
             {
-                if (ReleaseChargeLimit()) status.Text = $"Charge limit on. Automatic charging allowed up to {config.PauseChargePercent}%.";
+                SetChargeLimitStatus("Charge limit waiting for AC power and a valid battery percentage.");
                 return;
             }
             try
             {
-                byte mode = OmenChargeControl.ReadMode();
-                if (mode <= 1)
-                {
-                    if (!config.OmenPauseOwned)
-                    {
-                        // Record ownership before the write so an interrupted call can be recovered.
-                        config.OmenPauseOwned = true;
-                        if (!Config.TrySave())
-                        {
-                            config.OmenPauseOwned = false;
-                            throw new IOException("Could not save charging recovery information.");
-                        }
-                    }
-                    OmenChargeControl.SetPaused(true);
-                    mode = OmenChargeControl.ReadMode();
-                }
-                status.Text = mode == 4 && config.OmenPauseOwned ?
-                    $"Charging paused. Automatic charging resumes at {config.ResumeChargePercent}%." :
-                    "Waiting for HP firmware to confirm the charging state.";
+                string status = OmenChargeControl.Enforce(config, power.Percent.Value, power.Charging,
+                    OmenChargeControl.ReadMode, OmenChargeControl.SetPaused, Config.TrySave);
+                SetChargeLimitStatus(status, issue: status.StartsWith("Waiting", StringComparison.Ordinal));
             }
-            catch (Exception ex) { status.Text = "Charge limit pending. " + ex.Message; }
+            catch (Exception ex) { SetChargeLimitStatus("Charge limit pending. " + ex.Message, issue: true); }
+        }
+
+        void ToggleDischarge()
+        {
+            var config = Config.Current;
+            var power = BatteryMonitor.ReadChargeStatus();
+            if (_dischargingToLimit)
+            {
+                _dischargingToLimit = false;
+                UpdateChargeLimit();
+                return;
+            }
+            if (!_elevated || !OmenChargeControl.CanStartDischarge(config, power.OnAc, power.Percent)) return;
+            try
+            {
+                // This OMEN reports battery power during discharge. Keep the system
+                // awake through the drawdown while allowing the display to turn off.
+                if (SetThreadExecutionState(Continuous | SystemRequired) == 0)
+                    throw new InvalidOperationException("Windows could not keep the laptop awake for the discharge.");
+                _dischargeAcDeadline = Environment.TickCount64 + 60000;
+                OmenChargeControl.StartDischarge(config, OmenChargeControl.ReadMode, OmenChargeControl.SetMode, Config.TrySave);
+                _dischargingToLimit = true;
+                Log($"Battery discharge to {config.PauseChargePercent}% requested.");
+                SetChargeLimitStatus($"Starting discharge to {config.PauseChargePercent}%.");
+                _chargeLimit.Discharge.Text = "Stop discharging";
+            }
+            catch (Exception ex)
+            {
+                AllowIdleSleep();
+                SetChargeLimitStatus("Could not start battery discharge. " + ex.Message, issue: true);
+                if (config.OmenDischargeOwned) UpdateDischarge(config, power.OnAc, power.Percent);
+            }
+        }
+
+        void UpdateDischarge(Config config, bool onAc, int? percent)
+        {
+            string issue = null;
+            if (OmenChargeControl.ShouldContinueDischarge(config, _dischargingToLimit, percent))
+            {
+                try
+                {
+                    byte mode = OmenChargeControl.ReadMode();
+                    if ((mode == OmenChargeControl.Discharging && !onAc) ||
+                        (onAc && Environment.TickCount64 < _dischargeAcDeadline))
+                    {
+                        SetChargeLimitStatus(onAc ? $"Starting discharge to {config.PauseChargePercent}%." :
+                            $"Discharging to {config.PauseChargePercent}%. Windows uses battery settings during this step.");
+                        return;
+                    }
+                    issue = "HP firmware did not maintain battery discharge.";
+                }
+                catch (Exception ex) { issue = "Battery discharge interrupted. " + ex.Message; }
+            }
+
+            bool hold = config.OmenChargeLimitEnabled && (!percent.HasValue || percent.Value > config.ResumeChargePercent);
+            try
+            {
+                StopDischarge(config, hold);
+                if (issue != null) Log(issue);
+                string status = hold ? $"Charging paused. Automatic charging resumes at {config.ResumeChargePercent}%." :
+                    "Automatic charging restored.";
+                Log("Battery discharge stopped. " + status);
+                SetChargeLimitStatus(status);
+            }
+            catch (Exception ex)
+            {
+                SetChargeLimitStatus("Discharge recovery pending. " + ex.Message, issue: true);
+            }
+            _chargeLimit.Discharge.Text = $"Discharge to {config.PauseChargePercent}%";
+            _chargeLimit.Discharge.Enabled = false;
+        }
+
+        void StopDischarge(Config config, bool hold)
+        {
+            _dischargingToLimit = false;
+            try { OmenChargeControl.StopDischarge(config, hold, OmenChargeControl.ReadMode, OmenChargeControl.SetMode, Config.TrySave); }
+            finally { AllowIdleSleep(); }
+        }
+
+        void AllowIdleSleep()
+        {
+            if (SetThreadExecutionState(Continuous) == 0)
+                Log("Windows could not clear the battery discharge wake request.");
+        }
+
+        [DllImport("kernel32.dll")]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        static extern uint SetThreadExecutionState(uint flags);
+
+        void SetChargeLimitStatus(string status, bool issue = false)
+        {
+            if (_chargeLimit != null) _chargeLimit.Status.Text = status;
+            if (issue && _lastChargeLimitIssue != status) Log(status);
+            _lastChargeLimitIssue = issue ? status : null;
+        }
+
+        void StartChargeLimitChecks()
+        {
+            if (_chargeLimitPoll == null) return;
+            _chargeLimitPoll.Interval = 200;
+            _chargeLimitPoll.Start();
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            base.WndProc(ref m);
+            if (m.Msg != PowerBroadcast || _chargeLimitPoll?.Enabled != true || _quitting) return;
+            if (m.WParam == PowerSuspend && _elevated && Config.Current.OmenDischargeOwned)
+            {
+                _dischargingToLimit = false;
+                var power = BatteryMonitor.ReadChargeStatus();
+                UpdateDischarge(Config.Current, power.OnAc, power.Percent);
+                return;
+            }
+            if (m.WParam == ResumeAutomatic) _dischargingToLimit = false;
+            if (m.WParam == PowerStatusChanged || m.WParam == ResumeAutomatic) _chargeLimitPoll.Interval = 200;
+        }
+
+        void DisposeChargeLimitChecks()
+        {
+            _chargeLimitPoll?.Dispose();
+            _chargeLimitPoll = null;
         }
 
         void RefreshBatteryCare()

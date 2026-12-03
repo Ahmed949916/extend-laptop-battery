@@ -1,4 +1,6 @@
 ﻿using System;
+using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Threading;
 using System.Windows.Forms;
@@ -14,6 +16,16 @@ namespace PowerDial
         /// restart. With it, it waits for the old one to let go.
         /// </summary>
         const string WaitFlag = "--wait";
+
+        internal static void StartElevated()
+        {
+            using Process process = Process.Start(new ProcessStartInfo(Application.ExecutablePath)
+            {
+                Arguments = WaitFlag,
+                UseShellExecute = true,
+                Verb = "runas"
+            });
+        }
 
         [STAThread]
         static void Main(string[] args)
@@ -70,6 +82,12 @@ namespace PowerDial
                 Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
                 try
                 {
+                    if (!PowerCfg.IsElevated() && OmenChargeControl.IsSupported() &&
+                        OmenChargeControl.NeedsControl(Config.Current))
+                    {
+                        try { StartElevated(); return; }
+                        catch (Win32Exception) { } // Continue with the tray app if elevation is declined.
+                    }
                     StartupScreen.Run();
                 }
                 catch (Exception ex)

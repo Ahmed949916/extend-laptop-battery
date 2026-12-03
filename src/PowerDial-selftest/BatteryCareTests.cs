@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Text.Json;
 using PowerDial;
 
@@ -23,6 +24,8 @@ sealed partial class SelfTest
         Check("custom charge limits use both selected thresholds",
             !OmenChargeControl.ShouldHold(false, 70, 55, 85) && OmenChargeControl.ShouldHold(false, 85, 55, 85)
             && OmenChargeControl.ShouldHold(true, 56, 55, 85) && !OmenChargeControl.ShouldHold(true, 55, 55, 85));
+        ChargeControlChecks();
+        ChargeDischargeChecks();
         using (var card = new ChargeLimitCard(new Config { ResumeChargePercent = 55, PauseChargePercent = 85 }))
         {
             Check("charge sliders load saved values", card.Resume.Value == 55 && card.Pause.Value == 85);
@@ -80,5 +83,133 @@ sealed partial class SelfTest
             Check("CSV has no process names or segment identifiers", !csv.Contains("segment", StringComparison.Ordinal) && !csv.Contains("Top", StringComparison.Ordinal));
         }
         finally { CultureInfo.CurrentCulture = previous; }
+    }
+
+    static void ChargeControlChecks()
+    {
+        Config config = new Config { ResumeChargePercent = 55, PauseChargePercent = 75 };
+        byte firmwareMode = 1;
+        bool delayResume = false, savedOwnership = false;
+        int pauseRequests = 0, releaseRequests = 0;
+        byte ReadMode() => firmwareMode;
+        bool Save()
+        {
+            savedOwnership = config.OmenPauseOwned;
+            return true;
+        }
+        void SetPaused(bool paused)
+        {
+            Check("charge write has persisted recovery ownership", savedOwnership);
+            if (paused)
+            {
+                pauseRequests++;
+                firmwareMode = 4;
+            }
+            else
+            {
+                releaseRequests++;
+                if (!delayResume) firmwareMode = 1;
+            }
+        }
+        string Enforce(int percent, bool? charging)
+        {
+            return OmenChargeControl.Enforce(config, percent, charging, ReadMode, SetPaused, Save);
+        }
+
+        Enforce(74, true);
+        Check("charge limit allows charging below the upper threshold", pauseRequests == 0);
+        string status = Enforce(75, true);
+        Check("charge limit pauses at the upper threshold and waits for Windows confirmation",
+            pauseRequests == 1 && firmwareMode == 4 && status.Contains("Waiting for Windows", StringComparison.Ordinal));
+        Check("charge limit holds within the band once Windows confirms the pause",
+            Enforce(65, false).StartsWith("Charging paused", StringComparison.Ordinal) && pauseRequests == 1);
+        firmwareMode = 1;
+        Enforce(65, true);
+        Check("charge limit reapplies a lost pause within the band", firmwareMode == 4 && pauseRequests == 2);
+
+        delayResume = true;
+        try { Enforce(55, false); }
+        catch (InvalidOperationException) { }
+        Check("charge limit remembers a delayed resume at the lower threshold",
+            releaseRequests == 1 && config.OmenPauseOwned && config.OmenReleasePending);
+        string persisted = JsonSerializer.Serialize(config, PrettyJson.Default.Config);
+        config = JsonSerializer.Deserialize(persisted, PrettyJson.Default.Config);
+        firmwareMode = 1;
+        Enforce(56, true);
+        Check("charge limit completes the saved resume without pausing again in the band",
+            !config.OmenPauseOwned && !config.OmenReleasePending && pauseRequests == 2);
+
+        firmwareMode = 4;
+        Enforce(75, false);
+        OmenChargeControl.Release(config, ReadMode, SetPaused, Save);
+        Check("charge limit leaves an externally paused battery alone",
+            !config.OmenPauseOwned && pauseRequests == 2 && releaseRequests == 1);
+
+        firmwareMode = 1;
+        try { OmenChargeControl.Enforce(config, 75, true, ReadMode, SetPaused, () => false); }
+        catch (IOException) { }
+        Check("charge limit skips a new firmware pause when ownership cannot be saved",
+            !config.OmenPauseOwned && firmwareMode == 1 && pauseRequests == 2);
+    }
+
+    static void ChargeDischargeChecks()
+    {
+        Config config = new Config { OmenChargeLimitEnabled = true, OmenPauseOwned = true };
+        byte firmwareMode = 4;
+        bool savedDischarge = false, delayStop = false;
+        int writes = 0;
+        byte ReadMode() => firmwareMode;
+        bool Save()
+        {
+            savedDischarge = config.OmenDischargeOwned;
+            return true;
+        }
+        void SetMode(OmenChargeMode mode)
+        {
+            writes++;
+            Check("the discharge operation persists recovery before writing", savedDischarge);
+            firmwareMode = mode switch
+            {
+                OmenChargeMode.Discharge => 2,
+                OmenChargeMode.Pause when !delayStop => 4,
+                OmenChargeMode.Automatic when !delayStop => 1,
+                _ => firmwareMode
+            };
+        }
+
+        Check("discharge can start only above the upper limit on AC with an owned pause",
+            OmenChargeControl.CanStartDischarge(config, true, 90) &&
+            !OmenChargeControl.CanStartDischarge(config, false, 90) &&
+            !OmenChargeControl.CanStartDischarge(config, true, 70) &&
+            !OmenChargeControl.CanStartDischarge(new Config { OmenChargeLimitEnabled = true }, true, 90));
+        try { OmenChargeControl.StartDischarge(config, ReadMode, SetMode, () => false); }
+        catch (IOException) { }
+        Check("discharge never writes when recovery could not be saved", writes == 0 && !config.OmenDischargeOwned);
+
+        OmenChargeControl.StartDischarge(config, ReadMode, SetMode, Save);
+        Check("an owned discharge continues only above the upper limit with valid telemetry and an active request",
+            firmwareMode == 2 && OmenChargeControl.ShouldContinueDischarge(config, true, 71) &&
+            !OmenChargeControl.ShouldContinueDischarge(config, true, 70) &&
+            !OmenChargeControl.ShouldContinueDischarge(config, true, null) &&
+            !OmenChargeControl.ShouldContinueDischarge(config, false, 90));
+
+        delayStop = true;
+        try { OmenChargeControl.StopDischarge(config, true, ReadMode, SetMode, Save); }
+        catch (InvalidOperationException) { }
+        string persisted = JsonSerializer.Serialize(config, PrettyJson.Default.Config);
+        config = JsonSerializer.Deserialize(persisted, PrettyJson.Default.Config);
+        Check("an unconfirmed stop leaves recovery armed across restart", config.OmenDischargeOwned && firmwareMode == 2);
+        delayStop = false;
+        OmenChargeControl.StopDischarge(config, true, ReadMode, SetMode, Save);
+        Check("reaching the upper limit leaves the battery paused for normal hysteresis",
+            firmwareMode == 4 && config.OmenPauseOwned && !config.OmenDischargeOwned &&
+            OmenChargeControl.ShouldHold(config.OmenPauseOwned, 65, 40, 70));
+
+        OmenChargeControl.StartDischarge(config, ReadMode, SetMode, Save);
+        config.OmenChargeLimitEnabled = false;
+        Check("disabling the limit ends the discharge request", !OmenChargeControl.ShouldContinueDischarge(config, true, 90));
+        OmenChargeControl.StopDischarge(config, false, ReadMode, SetMode, Save);
+        Check("stopping with the limit disabled restores automatic charging",
+            firmwareMode == 1 && !config.OmenPauseOwned && !config.OmenDischargeOwned);
     }
 }

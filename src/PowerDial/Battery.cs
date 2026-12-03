@@ -178,6 +178,18 @@ namespace PowerDial
             Watts = null;
         }
 
+        // Charge control uses the Windows percentage and charging flag directly. The
+        // energy and full-charge capacity readings used for history can be unavailable.
+        internal static (bool OnAc, int? Percent, bool? Charging) ReadChargeStatus()
+        {
+            if (!GetSystemPowerStatus(out POWER_STATUS status)) return default;
+            bool knownFlags = status.BatteryFlag != 255;
+            bool hasBattery = !knownFlags || (status.BatteryFlag & 128) == 0;
+            return (status.ACLineStatus == 1,
+                hasBattery && status.BatteryLifePercent <= 100 ? status.BatteryLifePercent : null,
+                knownFlags && hasBattery ? (status.BatteryFlag & 8) != 0 : null);
+        }
+
         /// <summary>
         /// Charge, AC state and charging, from one kernel call.
         ///

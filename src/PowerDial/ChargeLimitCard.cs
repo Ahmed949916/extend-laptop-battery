@@ -6,7 +6,7 @@ namespace PowerDial
 {
     internal sealed class ChargeLimitCard : Card
     {
-        internal readonly PillButton Toggle = new(), Apply = new();
+        internal readonly PillButton Toggle = new(), Apply = new(), Discharge = new();
         internal readonly Label Status;
         internal readonly Slider Resume, Pause;
         readonly Panel _range = new Panel { BackColor = Theme.Panel };
@@ -31,6 +31,9 @@ namespace PowerDial
             Apply.Text = "Apply limits";
             Controls.Add(Toggle);
             Controls.Add(Apply);
+            Discharge.Text = $"Discharge to {config.PauseChargePercent}%";
+            Discharge.Enabled = false;
+            Controls.Add(Discharge);
             Apply.Enabled = false;
             Resume.ValueChanged += (s, e) =>
             {
@@ -121,7 +124,12 @@ namespace PowerDial
                 Apply.SetBounds(pad, Toggle.Bottom + Scale(8), applyWidth, Toggle.Height);
             else
                 Apply.SetBounds(Toggle.Right + Scale(10), y, applyWidth, Toggle.Height);
-            Height = Apply.Bottom + pad;
+            int dischargeWidth = Math.Min(width, Scale(178));
+            if (Apply.Top == y && Apply.Right + Scale(10) + dischargeWidth <= pad + width)
+                Discharge.SetBounds(Apply.Right + Scale(10), y, dischargeWidth, Toggle.Height);
+            else
+                Discharge.SetBounds(pad, Apply.Bottom + Scale(8), dischargeWidth, Toggle.Height);
+            Height = Discharge.Bottom + pad;
         }
 
         Label AddText(string text, Font font, Color color)

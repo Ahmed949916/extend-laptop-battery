@@ -182,11 +182,13 @@ Six rules:
    at the moment Optimise ran; the "after" is `RuntimeAverage` over the points since
    `Config.OptimisedAtUnix`. Both sides come from this machine. Under ten recorded minutes
    afterwards it says it is still measuring rather than showing a figure.
-2. **Sections are hidden, not unbuilt.** `TagSections` walks the column once after it is
-   built and labels every control with the heading above it; `ApplyMode` flips `Visible` by
-   tag. Switching modes is instant and nothing is reconstructed — but a new card added to
-   `_root` is tagged automatically only because it is added *after* its heading, so keep
-   construction in section order.
+2. **Pages are hidden, not unbuilt.** Every control goes into `_root` as
+   `_root.Controls.Add(Place("<page key>", card))`, which records its page in `_home`;
+   `ShowPage` flips `Visible` from that map and constructs nothing, so switching is instant.
+   The page key must be one in `MainForm.Pages` or `Place` throws, and
+   `CheckEveryCardPlaced` throws at the end of `BuildUi` if anything reached the column
+   without `Place` - a card can no longer fall to Overview by default. Construction order
+   decides only where a card sits within its page, not which page it is on.
 3. **Basic must degrade.** No battery means no promise about battery life: `RefreshBasic`
    says so and hides the buttons and the table rather than showing blanks.
 4. **The mode is read from the machine, never assumed.** `Presets.Match()` compares the live

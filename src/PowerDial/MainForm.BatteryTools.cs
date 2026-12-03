@@ -21,7 +21,7 @@ namespace PowerDial
         void BuildBatteryTools()
         {
             _toolsCard = new BatteryToolsCard(Config.Current.BatteryTools) {
-                Width = W, Margin = new Padding(0, 0, 0, 10), Tag = "Battery settings"
+                Width = W, Margin = new Padding(0, 0, 0, 10)
             };
             _toolsCard.OptionsChanged += (s, e) => {
                 BatteryToolsOptions options = Config.Current.BatteryTools;
@@ -46,7 +46,7 @@ namespace PowerDial
                 RefreshBatteryTools();
             };
             _toolsCard.Undo.Click += (s, e) => UndoAutomaticChange();
-            _root.Controls.Add(_toolsCard);
+            _root.Controls.Add(Place("charge", _toolsCard));
             _root.Controls.SetChildIndex(_toolsCard, _root.Controls.GetChildIndex(_bottomPad));
             RefreshBatteryTools();
         }

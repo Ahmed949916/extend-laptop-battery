@@ -25,16 +25,16 @@ namespace PowerDial
 
         void BuildBatteryCare()
         {
-            _careCard = new BatteryCareCard { Width = W, Margin = new Padding(0, 0, 0, 10), Tag = "Battery health" };
+            _careCard = new BatteryCareCard { Width = W, Margin = new Padding(0, 0, 0, 10) };
             _careCard.ChargingHelp.Click += (s, e) => OpenCareSource(BatteryCare.ChargingUrl);
             _careCard.Evidence.Click += (s, e) => OpenCareSource(BatteryCare.CareUrl);
             _careCard.Export.Click += (s, e) => ExportBatteryCare();
             if (OmenChargeControl.IsSupported())
             {
-                _chargeLimit = new ChargeLimitCard(Config.Current) { Tag = "Battery settings", Width = W, Margin = new Padding(0, 0, 0, 12) };
-                _root.Controls.Add(_chargeLimit);
+                _chargeLimit = new ChargeLimitCard(Config.Current) { Width = W, Margin = new Padding(0, 0, 0, 12) };
+                _root.Controls.Add(Place("charge", _chargeLimit));
                 _chargeSummary = new ChargeLimitCard(Config.Current, compact: true) { Width = W, Margin = _chargeLimit.Margin };
-                _root.Controls.Add(_chargeSummary);
+                _root.Controls.Add(Place("overview", _chargeSummary));
                 _root.Controls.SetChildIndex(_chargeSummary, _root.Controls.GetChildIndex(_cardStatus) + 1);
                 _root.Controls.SetChildIndex(_bottomPad, _root.Controls.Count - 1);
                 _chargeSummary.Configure.Click += (s, e) => SetPage("charge");
@@ -50,7 +50,7 @@ namespace PowerDial
                     UpdateChargeLimit();
                 };
             }
-            _root.Controls.Add(_careCard);
+            _root.Controls.Add(Place("health", _careCard));
             _root.Controls.SetChildIndex(_careCard, _root.Controls.GetChildIndex(_cardHealth) + 1);
         }
 

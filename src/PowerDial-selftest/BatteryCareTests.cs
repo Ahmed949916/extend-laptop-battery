@@ -29,6 +29,9 @@ sealed partial class SelfTest
         using (var card = new ChargeLimitCard(new Config { ResumeChargePercent = 55, PauseChargePercent = 85 }))
         {
             Check("charge sliders load saved values", card.Resume.Value == 55 && card.Pause.Value == 85);
+            Check("single-limit settings disable the minimum and start clean", !card.Resume.Enabled && !card.Apply.Enabled);
+            card.Cycling.Checked = true;
+            Check("cycling enables the minimum and requires Apply", card.Resume.Enabled && card.Apply.Enabled);
             card.Resume.Value = 100;
             Check("resume slider stays below pause", card.Resume.Value == 84 && card.Pause.Value == 85);
             card.Resume.Value = 10;
@@ -87,7 +90,7 @@ sealed partial class SelfTest
 
     static void ChargeControlChecks()
     {
-        Config config = new Config { ResumeChargePercent = 55, PauseChargePercent = 75 };
+        Config config = new Config { ResumeChargePercent = 55, PauseChargePercent = 75, ContinuousChargeCycling = true };
         byte firmwareMode = 1;
         bool delayResume = false, savedOwnership = false;
         int pauseRequests = 0, releaseRequests = 0;
@@ -113,7 +116,7 @@ sealed partial class SelfTest
         }
         string Enforce(int percent, bool? charging)
         {
-            return OmenChargeControl.Enforce(config, percent, charging, ReadMode, SetPaused, Save);
+            return OmenChargeControl.Enforce(config, percent, charging, ReadMode, SetPaused, Save, out _);
         }
 
         Enforce(74, true);
@@ -122,7 +125,7 @@ sealed partial class SelfTest
         Check("charge limit pauses at the upper threshold and waits for Windows confirmation",
             pauseRequests == 1 && firmwareMode == 4 && status.Contains("Waiting for Windows", StringComparison.Ordinal));
         Check("charge limit holds within the band once Windows confirms the pause",
-            Enforce(65, false).StartsWith("Charging paused", StringComparison.Ordinal) && pauseRequests == 1);
+            Enforce(65, false).StartsWith("Holding at", StringComparison.Ordinal) && pauseRequests == 1);
         firmwareMode = 1;
         Enforce(65, true);
         Check("charge limit reapplies a lost pause within the band", firmwareMode == 4 && pauseRequests == 2);
@@ -146,7 +149,7 @@ sealed partial class SelfTest
             !config.OmenPauseOwned && pauseRequests == 2 && releaseRequests == 1);
 
         firmwareMode = 1;
-        try { OmenChargeControl.Enforce(config, 75, true, ReadMode, SetPaused, () => false); }
+        try { OmenChargeControl.Enforce(config, 75, true, ReadMode, SetPaused, () => false, out _); }
         catch (IOException) { }
         Check("charge limit skips a new firmware pause when ownership cannot be saved",
             !config.OmenPauseOwned && firmwareMode == 1 && pauseRequests == 2);
@@ -187,6 +190,12 @@ sealed partial class SelfTest
         Check("discharge never writes when recovery could not be saved", writes == 0 && !config.OmenDischargeOwned);
 
         OmenChargeControl.StartDischarge(config, ReadMode, SetMode, Save);
+        config.ContinuousChargeCycling = true;
+        Check("cycling discharges through the upper threshold and stops at the minimum",
+            OmenChargeControl.ShouldContinueDischarge(config, true, 70) &&
+            OmenChargeControl.ShouldContinueDischarge(config, true, 41) &&
+            !OmenChargeControl.ShouldContinueDischarge(config, true, 40));
+        config.ContinuousChargeCycling = false;
         Check("an owned discharge continues only above the upper limit with valid telemetry and an active request",
             firmwareMode == 2 && OmenChargeControl.ShouldContinueDischarge(config, true, 71) &&
             !OmenChargeControl.ShouldContinueDischarge(config, true, 70) &&
@@ -211,5 +220,26 @@ sealed partial class SelfTest
         OmenChargeControl.StopDischarge(config, false, ReadMode, SetMode, Save);
         Check("stopping with the limit disabled restores automatic charging",
             firmwareMode == 1 && !config.OmenPauseOwned && !config.OmenDischargeOwned);
+
+        config.OmenChargeLimitEnabled = true;
+        config.ContinuousChargeCycling = true;
+        void SetPause(bool paused) => firmwareMode = paused ? (byte)4 : (byte)1;
+        for (int cycle = 0; cycle < 2; cycle++)
+        {
+            OmenChargeControl.Enforce(config, 70, false, ReadMode, SetPause, Save, out bool paused);
+            Check("cycling starts a discharge at the maximum", paused && OmenChargeControl.CanStartDischarge(config, true, 70));
+            OmenChargeControl.StartDischarge(config, ReadMode, SetMode, Save);
+            Check("cycling ends discharge at the minimum", !OmenChargeControl.ShouldContinueDischarge(config, true, 40));
+            OmenChargeControl.StopDischarge(config, false, ReadMode, SetMode, Save);
+            OmenChargeControl.Enforce(config, 55, true, ReadMode, SetPause, Save, out paused);
+            Check("cycling recharges through the band", !paused && firmwareMode == 1);
+        }
+        config.ContinuousChargeCycling = false;
+        OmenChargeControl.Enforce(config, 70, false, ReadMode, SetPause, Save, out _);
+        OmenChargeControl.Enforce(config, 69, false, ReadMode, SetPause, Save, out _);
+        Check("single-limit mode tops up below the cap regardless of the minimum", firmwareMode == 1);
+        config.OmenPauseOwned = true;
+        config.ChargeDischargeStopped = true;
+        Check("a manual stop survives subsequent polls above the cap", !OmenChargeControl.CanStartDischarge(config, true, 85));
     }
 }

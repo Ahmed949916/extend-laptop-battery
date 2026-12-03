@@ -21,7 +21,7 @@ namespace PowerDial
         void BuildBatteryTools()
         {
             _toolsCard = new BatteryToolsCard(Config.Current.BatteryTools) {
-                Width = W, Margin = new Padding(0, 0, 0, 10), Tag = "Battery tools"
+                Width = W, Margin = new Padding(0, 0, 0, 10), Tag = "Battery settings"
             };
             _toolsCard.OptionsChanged += (s, e) => {
                 BatteryToolsOptions options = Config.Current.BatteryTools;
@@ -38,7 +38,7 @@ namespace PowerDial
                 Config.Current.BatteryState.SnoozeUntil = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 3600;
                 _batteryPolicy.ResetWindow(); Config.Save(); RefreshBatteryTools();
             };
-            _toolsCard.Pause.Click += (s, e) => PauseAutomation("Paused from Battery tools");
+            _toolsCard.Pause.Click += (s, e) => PauseAutomation("Paused from Battery settings");
             _toolsCard.Resume.Click += (s, e) => {
                 Config.Current.BatteryState.PauseUntil = 0;
                 Config.Current.BatteryState.AutoHandled = false;
@@ -116,7 +116,7 @@ namespace PowerDial
                 if (saved) ApplyAutomaticMode(decision.Mode);
                 else NotifyBattery("Automation was skipped because its state could not be saved. Check Diagnostics.");
             }
-            if (_page == "tools" && Visible) RefreshBatteryTools();
+            if (_page == "charge" && Visible) RefreshBatteryTools();
         }
 
         void NotifyBattery(string message)
@@ -155,7 +155,7 @@ namespace PowerDial
             if (!Config.TrySave()) { NotifyBattery("Automation skipped: its undo record could not be saved."); return; }
             bool applied = WriteProfile(preset, null, true);
             NotifyBattery(applied ? "Battery at " + _bat.PercentOfFull + "%: applied " + preset.Friendly +
-                ". You can undo it in Battery tools." : "Automatic mode was only partly applied. Check Diagnostics or undo it in Battery tools.");
+                ". You can undo it in Battery settings." : "Automatic mode was only partly applied. Check Diagnostics or undo it in Battery settings.");
         }
 
         void UndoAutomaticChange()

@@ -98,7 +98,7 @@ namespace PowerDial
             {
                 state.LowSent = true;
                 result.Changed = true;
-                result.Alert = "Battery is at " + sample.Percent + "%. Open Battery tools to review your power mode.";
+                result.Alert = "Battery is at " + sample.Percent + "%. Open Battery settings to review your power mode.";
             }
             else if (options.ChargeAlert && sample.Ac && sample.Percent >= options.ChargePercent && !state.ChargeSent)
             {

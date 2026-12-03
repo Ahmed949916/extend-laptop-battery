@@ -6,45 +6,71 @@ namespace PowerDial
 {
     internal sealed class ChargeLimitCard : Card
     {
-        internal readonly PillButton Toggle = new(), Apply = new(), Discharge = new();
+        internal readonly PillButton Toggle = new(), Discharge = new(), Apply;
         internal readonly Label Status;
         internal readonly Slider Resume, Pause;
+        internal readonly ThemedCheckBox Cycling;
+        internal readonly PillButton Configure;
+        readonly InfoDot _info;
+        readonly Config _config;
+        bool _showStop;
         readonly Panel _range = new Panel { BackColor = Theme.Panel };
         readonly Label _title, _charge, _resumeLabel, _pauseLabel;
         int? _percent;
 
-        internal ChargeLimitCard(Config config)
+        internal ChargeLimitCard(Config config, bool compact = false)
         {
+            _config = config;
             Width = 648;
             AccessibleName = "Battery charge limit";
             _title = AddText("Battery charge limit", Theme.Head, Theme.Text);
             Status = AddText("", Theme.Body, Theme.Dim);
-            _charge = AddText("Current charge unavailable", Theme.Value, Theme.Text);
+            _charge = AddText("—", Theme.Value, Theme.Save);
             _range.Paint += DrawChargeRange;
             _range.SizeChanged += (s, e) => _range.Invalidate();
             Controls.Add(_range);
-            _resumeLabel = AddText("", Theme.Body, Theme.Text);
-            Resume = AddSlider("Resume at", config.ResumeChargePercent, _resumeLabel);
-            _pauseLabel = AddText("", Theme.Body, Theme.Text);
-            Pause = AddSlider("Pause at", config.PauseChargePercent, _pauseLabel);
+            Toggle.Primary = true;
             Toggle.Text = "Enable charge limit";
-            Apply.Text = "Apply limits";
             Controls.Add(Toggle);
-            Controls.Add(Apply);
-            Discharge.Text = $"Discharge to {config.PauseChargePercent}%";
-            Discharge.Enabled = false;
+            Discharge.Text = "Stop discharging";
+            Discharge.Visible = false;
             Controls.Add(Discharge);
-            Apply.Enabled = false;
-            Resume.ValueChanged += (s, e) =>
+            if (compact)
             {
-                Resume.Value = Math.Min(Resume.Value, Pause.Value - 1);
-                UpdatePending();
-            };
-            Pause.ValueChanged += (s, e) =>
+                Configure = new PillButton { Text = "Configure", AccessibleName = "Configure battery settings" };
+                Controls.Add(Configure);
+            }
+            else
             {
-                Pause.Value = Math.Max(Pause.Value, Resume.Value + 1);
+                Cycling = new ThemedCheckBox { Checked = config.ContinuousChargeCycling, Font = Theme.Body, ForeColor = Theme.Text, BackColor = Theme.Panel };
+                _info = new InfoDot { Heading = "Continuous charge cycling", AccessibleName = "About continuous charge cycling" };
+                Controls.Add(Cycling);
+                Controls.Add(_info);
+                _resumeLabel = AddText("", Theme.Body, Theme.Text);
+                Resume = AddSlider("Resume charging at (Min)", config.ResumeChargePercent, _resumeLabel);
+                _pauseLabel = AddText("", Theme.Body, Theme.Text);
+                Pause = AddSlider("Pause charging at (Max)", config.PauseChargePercent, _pauseLabel);
+                Apply = new PillButton { Text = "Apply limits" };
+                Controls.Add(Apply);
+                Apply.Enabled = false;
+                Resume.ValueChanged += (s, e) =>
+                {
+                    Resume.Value = Math.Min(Resume.Value, Pause.Value - 1);
+                    UpdatePending();
+                };
+                Pause.ValueChanged += (s, e) =>
+                {
+                    if (Cycling.Checked) Pause.Value = Math.Max(Pause.Value, Resume.Value + 1);
+                    else if (Pause.Value <= Resume.Value)
+                    {
+                        Pause.Value = Math.Max(2, Pause.Value);
+                        Resume.Value = Pause.Value - 1;
+                    }
+                    UpdatePending();
+                };
+                Cycling.CheckedChanged += (s, e) => UpdatePending();
                 UpdatePending();
-            };
+            }
             Status.TextChanged += (s, e) => Arrange();
             SizeChanged += (s, e) => Arrange();
             Arrange();
@@ -52,7 +78,14 @@ namespace PowerDial
 
         internal void UpdatePending()
         {
-            Apply.Enabled = Resume.Value != Config.Current.ResumeChargePercent || Pause.Value != Config.Current.PauseChargePercent;
+            Resume.Enabled = Cycling.Checked;
+            Resume.Accent = Cycling.Checked ? Theme.Save : Theme.Mute;
+            Resume.Invalidate();
+            _resumeLabel.ForeColor = Cycling.Checked ? Theme.Text : Theme.Mute;
+            Cycling.Text = $"Enable continuous charge cycling ({Resume.Value}% – {Pause.Value}%)";
+            _info.Body = $"When checked, your laptop will automatically discharge down to your minimum threshold (e.g., {Resume.Value}%) and recharge back to your maximum limit (e.g., {Pause.Value}%) on a continuous loop while plugged in. When unchecked, the battery will discharge once to your maximum limit ({Pause.Value}%) and hold steady at that single percentage.";
+            Apply.Enabled = Resume.Value != _config.ResumeChargePercent || Pause.Value != _config.PauseChargePercent ||
+                Cycling.Checked != _config.ContinuousChargeCycling;
             Apply.Primary = Apply.Enabled;
             Apply.Invalidate();
             _range.Invalidate();
@@ -62,13 +95,15 @@ namespace PowerDial
         {
             if (percent == _percent) return;
             _percent = percent;
-            _charge.Text = percent.HasValue ? $"Current charge   {percent}%" : "Current charge unavailable";
+            _charge.Text = percent.HasValue ? $"{percent}%" : "—";
             _range.Invalidate();
         }
 
         void DrawChargeRange(object sender, PaintEventArgs e)
         {
-            if (Resume == null || Pause == null) return;
+            int max = Pause?.Value ?? _config.PauseChargePercent;
+            bool cycling = Cycling?.Checked ?? _config.ContinuousChargeCycling;
+            int min = cycling ? Resume?.Value ?? _config.ResumeChargePercent : 0;
             int inset = Math.Max(3, _range.Height / 3);
             int span = Math.Max(0, _range.Width - 2 * inset);
             int At(int pct) => inset + (int)Math.Round(span * pct / 100.0);
@@ -76,8 +111,8 @@ namespace PowerDial
             int y = _range.Height / 3;
             Theme.Quality(e.Graphics);
             Theme.FillRound(e.Graphics, new Rectangle(inset, y, span, y), y / 2, Theme.Data);
-            int bandWidth = Math.Max(1, At(Pause.Value) - At(Resume.Value));
-            Theme.FillRound(e.Graphics, new Rectangle(At(Resume.Value), y, bandWidth, y), Math.Min(y, bandWidth) / 2, Theme.Save);
+            int bandWidth = Math.Max(3, At(max) - At(min));
+            Theme.FillRound(e.Graphics, new Rectangle(At(min), y, bandWidth, y), Math.Min(y, bandWidth) / 2, Theme.Save);
             if (_percent.HasValue)
                 e.Graphics.FillEllipse(marker, At(_percent.Value) - inset, (_range.Height - 2 * inset) / 2, 2 * inset, 2 * inset);
         }
@@ -101,36 +136,55 @@ namespace PowerDial
                 return slider.Bottom;
             }
 
-            y = PlaceLabel(_title, pad, y, width) + Scale(4);
+            int chargeWidth = Math.Min(width / 3, Scale(78));
+            _charge.TextAlign = ContentAlignment.MiddleRight;
+            y = Math.Max(PlaceLabel(_title, pad, y, width-chargeWidth), PlaceLabel(_charge, pad+width-chargeWidth, y, chargeWidth)) + Scale(4);
             y = PlaceLabel(Status, pad, y, width) + Scale(12);
-            y = PlaceLabel(_charge, pad, y, width) + Scale(4);
             _range.SetBounds(pad, y, width, Scale(14));
             y = _range.Bottom + Scale(14);
-            if (width >= Scale(500))
+            if (Cycling != null)
             {
-                int half = (width - gap) / 2;
-                y = Math.Max(PlaceSlider(_resumeLabel, Resume, pad, y, half),
-                    PlaceSlider(_pauseLabel, Pause, pad + half + gap, y, width - half - gap));
+                int infoSize = Scale(24);
+                Cycling.SetBounds(pad, y, Math.Min(width-infoSize, Scale(355)), Scale(40));
+                _info.SetBounds(Cycling.Right, y + Scale(8), infoSize, infoSize);
+                y = Cycling.Bottom + Scale(10);
+                if (width >= Scale(500))
+                {
+                    int half = (width - gap) / 2;
+                    y = Math.Max(PlaceSlider(_resumeLabel, Resume, pad, y, half),
+                        PlaceSlider(_pauseLabel, Pause, pad + half + gap, y, width - half - gap));
+                }
+                else
+                {
+                    y = PlaceSlider(_resumeLabel, Resume, pad, y, width) + Scale(4);
+                    y = PlaceSlider(_pauseLabel, Pause, pad, y, width);
+                }
+                y += Scale(10);
             }
-            else
+            int left = pad;
+            void Button(PillButton button, int preferredWidth)
             {
-                y = PlaceSlider(_resumeLabel, Resume, pad, y, width) + Scale(4);
-                y = PlaceSlider(_pauseLabel, Pause, pad, y, width);
+                int w = Math.Min(width, Scale(preferredWidth));
+                if (left > pad && left + w > pad + width) { left = pad; y += Scale(44); }
+                button.SetBounds(left, y, w, Scale(36));
+                left = button.Right + Scale(8);
             }
-            y += Scale(10);
-            int toggleWidth = Math.Min(width, Scale(184)), applyWidth = Math.Min(width, Scale(130));
-            Toggle.SetBounds(pad, y, toggleWidth, Scale(36));
-            if (toggleWidth + Scale(10) + applyWidth > width)
-                Apply.SetBounds(pad, Toggle.Bottom + Scale(8), applyWidth, Toggle.Height);
-            else
-                Apply.SetBounds(Toggle.Right + Scale(10), y, applyWidth, Toggle.Height);
-            int dischargeWidth = Math.Min(width, Scale(178));
-            if (Apply.Top == y && Apply.Right + Scale(10) + dischargeWidth <= pad + width)
-                Discharge.SetBounds(Apply.Right + Scale(10), y, dischargeWidth, Toggle.Height);
-            else
-                Discharge.SetBounds(pad, Apply.Bottom + Scale(8), dischargeWidth, Toggle.Height);
-            Height = Discharge.Bottom + pad;
+            if (Configure == null) Button(Apply, 130);
+            Button(Toggle, 184);
+            if (_showStop) Button(Discharge, 155);
+            if (Configure != null) Button(Configure, 110);
+            Height = y + Scale(36) + pad;
         }
+
+        internal void ShowStop(bool active)
+        {
+            if (_showStop == active) return;
+            _showStop = active;
+            Discharge.Visible = active;
+            Arrange();
+        }
+
+        internal void RefreshRange() => _range.Invalidate();
 
         Label AddText(string text, Font font, Color color)
         {

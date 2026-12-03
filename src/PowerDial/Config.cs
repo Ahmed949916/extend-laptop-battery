@@ -19,6 +19,8 @@ namespace PowerDial
         public bool OmenPauseOwned { get; set; }
         public bool OmenReleasePending { get; set; }
         public bool OmenDischargeOwned { get; set; }
+        public bool ContinuousChargeCycling { get; set; }
+        public bool ChargeDischargeStopped { get; set; }
         public int ResumeChargePercent { get; set; } = 40;
         public int PauseChargePercent { get; set; } = 70;
         public BatteryToolsOptions BatteryTools { get; set; } = new BatteryToolsOptions();

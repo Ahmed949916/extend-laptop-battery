@@ -63,8 +63,15 @@ namespace PowerDial
 
         NavRail _nav;               // the sidebar - the app's one navigation model
         Picker _compactNav;
-        readonly string[] _pageKeys = { "overview", "modes", "insights", "advanced", "health", "tools", "diagnostics" };
-        static readonly string[] PageLabels = { "Overview", "Power modes", "Insights", "Advanced", "Battery health", "Battery tools", "Diagnostics" };
+        static readonly (string Key, string Label, string Subtitle)[] Pages = {
+            ("overview", "Overview", ""),
+            ("charge", "Battery settings", "Charge history, unplugged sessions, alerts and automation."),
+            ("health", "Battery health", "Capacity, charge habits and battery care."),
+            ("modes", "Power modes", "Choose a profile and compare its measured power use."),
+            ("apps", "App activity", "Live CPU and memory use, background apps and recorded CPU time."),
+            ("advanced", "Power tuning", "Recommendations and individual settings for battery and AC power."),
+            ("diagnostics", "Diagnostics", "GPU checks, activity log and recovery tools.")
+        };
         PillButton _background;     // sidebar footer action: put the window away
         StatusBlock _status;        // battery summary pinned to the foot of the sidebar
         string _page = "overview";  // which section is on screen
@@ -222,7 +229,7 @@ namespace PowerDial
                 // needs it is the minute record and its cumulative tally - so it is
                 // taken when that is due, and skipped the other three times.
                 bool recordDue = DueToRecord();
-                if ((onScreen && (_page == "overview" || _page == "insights")) || recordDue)
+                if ((onScreen && (_page == "overview" || _page == "apps")) || recordDue)
                 {
                     _procs = _procWatch.Sample();
                     TrackWindowCpu();
@@ -585,10 +592,7 @@ namespace PowerDial
                 "Background means no instance of it owns a visible window. Those are the ones worth " +
                 "questioning, because you are not the one using them.")));
 
-            // Built here rather than appended later: the column is a flow panel, so child
-            // order is layout order, and these two are the answer to "did it work" and
-            // "which mode should I use" - the questions Insights exists for.
-            BuildInsightsHeadline();
+            BuildModeComparisons();
 
             Card ac = new Card { Width = W, Height = 352, Margin = new Padding(0, 0, 0, 10) };
             ac.Controls.Add(new Label {
@@ -1010,12 +1014,13 @@ namespace PowerDial
             BuildBatteryTools();
             BuildBatteryCare();
 
-            // TagSections gives everything between the Analytics heading and the next one
-            // to Insights, which is right for all of it except the health card - that is a
-            // fact about the hardware rather than a record of your usage, and it has its
-            // own page. Retagging it here keeps the build order (and so the layout order)
-            // of the column alone.
-            if (_cardHealth != null) _cardHealth.Tag = "Battery health";
+            ac.Tag = "Battery history";
+            _sessionsCard.Tag = "Battery history";
+            _root.Controls.SetChildIndex(_sessionsCard, _root.Controls.GetChildIndex(ac));
+            if (_chargeLimit != null)
+                _root.Controls.SetChildIndex(_chargeLimit, _root.Controls.GetChildIndex(ac));
+            _cardHealth.Tag = "Battery health";
+            _comparisonFilter.Tag = _cardSaving.Tag = _cardModeCost.Tag = "Profiles";
 
             foreach (ModeCard mc in _modeCards) mc.Tag = "Profiles";
 
@@ -1092,9 +1097,10 @@ namespace PowerDial
             switch (section)
             {
                 case "Profiles":                return "modes";
-                case "Analytics":               return "insights";
+                case "Analytics":               return "apps";
                 case "Battery health":          return "health";
-                case "Battery tools":           return "tools";
+                case "Battery history":
+                case "Battery settings":        return "charge";
                 case "What changes your watts": return "advanced";
                 case "More":                    return "diagnostics";
 
@@ -1125,17 +1131,18 @@ namespace PowerDial
         /// </summary>
         void ShowPage(string key)
         {
-            if (string.IsNullOrEmpty(key)) key = "overview";
+            int index = Array.FindIndex(Pages, page => page.Key == key);
+            if (index < 0) index = 0;
+            key = Pages[index].Key;
             _page = key;
             if (_nav != null) _nav.Select(key);
 
-            SetTitle(key);
-
-            if (_chargeLimit != null && (key == "overview" || key == "health"))
-            {
-                _root.Controls.SetChildIndex(_bottomPad, _root.Controls.Count - 1);
-                _root.Controls.SetChildIndex(_chargeLimit, key == "health" ? 1 : _root.Controls.Count - 2);
-            }
+            _pageTitle.Title = Pages[index].Label;
+            _pageTitle.Subtitle = key == "charge" && _chargeLimit != null
+                ? "Charge limits, battery history, alerts and automation." : Pages[index].Subtitle;
+            _pageTitle.AccessibleName = _pageTitle.Title;
+            _pageTitle.Fit();
+            _pageTitle.Invalidate();
 
             foreach (Control c in _root.Controls)
             {
@@ -1149,7 +1156,7 @@ namespace PowerDial
                 // leaves them untagged - and untagged falls to Overview, which is where
                 // they belong.
                 bool on = PageOf(c.Tag as string) == key;
-                if (c == _chargeLimit) on = key == "overview" || key == "health";
+                if (c.Height == 0) on = false;
 
                 // Already running as admin? Then the offer is not merely redundant, it is
                 // wrong - pressing it would restart the app to grant rights it already has.
@@ -1194,53 +1201,12 @@ namespace PowerDial
             // needs it too. It is a page switch, not the poll, so the file read is cheap
             // enough to do here.
             if (key == "overview") { RefreshOverview(); RefreshBasic(); }
-            else if (key == "modes") RefreshModes();
-            else if (key == "insights") { RefreshBasic(); RefreshSessions(); }
-            else if (key == "tools") RefreshBatteryTools();
+            else if (key == "modes") { RefreshModes(); RefreshBasic(); }
+            else if (key == "apps") { RefreshProcesses(); RefreshOffenders(); }
+            else if (key == "charge") { RefreshHistory(true); RefreshSessions(); RefreshBatteryTools(); }
             else if (key == "health") RefreshAnalytics();
             Relayout();
-        }
-
-        /// <summary>The page title, and the sentence under it.</summary>
-        void SetTitle(string key)
-        {
-            if (_pageTitle == null) return;
-            switch (key)
-            {
-                case "modes":
-                    _pageTitle.Title = "Power modes";
-                    _pageTitle.Subtitle = "Power profiles for battery use.";
-                    break;
-                case "insights":
-                    _pageTitle.Title = "Insights";
-                    _pageTitle.Subtitle = "Recorded power use, app activity and battery sessions.";
-                    break;
-                case "health":
-                    _pageTitle.Title = "Battery health";
-                    _pageTitle.Subtitle = "Capacity, charge habits and battery care.";
-                    break;
-                case "tools":
-                    _pageTitle.Title = "Battery tools";
-                    _pageTitle.Subtitle = "Charge reminders and optional power-mode automation.";
-                    break;
-                case "advanced":
-                    _pageTitle.Title = "Advanced";
-                    _pageTitle.Subtitle = "Recommendations and individual power settings.";
-                    break;
-                case "diagnostics":
-                    _pageTitle.Title = "Diagnostics";
-                    _pageTitle.Subtitle = "GPU checks and activity log.";
-                    break;
-                default:
-                    _pageTitle.Title = "Overview";
-                    _pageTitle.Subtitle = "";
-                    break;
-            }
-            _pageTitle.AccessibleName = _pageTitle.Title;
-            // 82 was one line of subtitle. Every one of these wraps to two at the
-            // narrowest window, and the second was being clipped away.
-            _pageTitle.Fit();
-            _pageTitle.Invalidate();
+            _root.AutoScrollPosition = Point.Empty;
         }
 
         void SetPage(string key)
@@ -1290,13 +1256,8 @@ namespace PowerDial
                 Size = new Size(Rail, Math.Max(240, ClientSize.Height)),
                 Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left
             };
-            _nav.Add("overview",    "Overview");
-            _nav.Add("modes",       "Power modes");
-            _nav.Add("insights",    "Insights");
-            _nav.Add("advanced",    "Advanced");
-            _nav.Add("health",      "Battery health");
-            _nav.Add("tools",       "Battery tools");
-            _nav.Add("diagnostics", "Diagnostics");
+
+            foreach (var page in Pages) _nav.Add(page.Key, page.Label);
             _nav.SelectionChanged += (s, e) => SetPage(_nav.Selected);
 
             _status = new StatusBlock {
@@ -1321,10 +1282,10 @@ namespace PowerDial
             Controls.Add(_nav);
             _nav.BringToFront();
             _compactNav = new Picker { AccessibleName = "Page", Visible = false };
-            _compactNav.Items.AddRange(PageLabels);
+            foreach (var page in Pages) _compactNav.Items.Add(page.Label);
             _compactNav.SelectedIndex = 0;
             _compactNav.SelectedIndexChanged += (s, e) => {
-                if (_compactNav.SelectedIndex >= 0) SetPage(_pageKeys[_compactNav.SelectedIndex]);
+                if (_compactNav.SelectedIndex >= 0) SetPage(Pages[_compactNav.SelectedIndex].Key);
             };
             Controls.Add(_compactNav);
         }
@@ -1338,7 +1299,7 @@ namespace PowerDial
         /// of them never added to it at all - including the only Undo the interface had.
         /// They are two cards now, each about one question.
         /// </summary>
-        void BuildInsightsHeadline()
+        void BuildModeComparisons()
         {
             _comparisonFilter = new ComparisonFilterCard { Width = W, Margin = new Padding(0, 0, 0, 10) };
             _comparisonFilter.Toggle.Click += (s, e) => {
@@ -1410,7 +1371,7 @@ namespace PowerDial
                 _sortCpu = true;
                 _bgOnly = false;
                 RefreshProcesses();
-                SetPage("insights");
+                SetPage("apps");
             };
 
             _root.Controls.Add(_pageTitle);
@@ -1499,7 +1460,7 @@ namespace PowerDial
 
                 "It is also the reference point the rest of the app is measured against. " +
                 "Minutes recorded while you are on these settings are grouped under them " +
-                "like any other mode, so \"Observed averages by mode\" on Insights fills in " +
+                "like any other mode, so \"Observed averages by mode\" on Power modes fills in " +
                 "its row - and that row is the only honest answer to \"what is this app " +
                 "actually saving me\", because it is the same laptop, measured the same way, " +
                 "on the settings you started with.";
@@ -2108,7 +2069,7 @@ namespace PowerDial
             else if (!baseSide.Known)
             {
                 _cardVsOriginal.Note = _similarSessions
-                    ? "Not enough matching sessions under your original settings. Turn off the filter in Insights to see all usage."
+                    ? "Not enough matching sessions under your original settings. Turn off the filter in Power modes to see all usage."
                     : Presets.Original == null
                     ? "No restore point was captured on this PC, so there is nothing to compare with."
                     : "Nothing recorded on your original settings yet. Power modes has an Original " +
@@ -2118,7 +2079,7 @@ namespace PowerDial
             else if (!nowSide.Known)
             {
                 _cardVsOriginal.Note = _similarSessions
-                    ? "Not enough matching sessions in this mode. Record a consistent workload on battery, or turn off the filter in Insights."
+                    ? "Not enough matching sessions in this mode. Record a consistent workload on battery, or turn off the filter in Power modes."
                     : "Measuring this mode. It needs a few minutes on battery.";
             }
             else if (baseSide.Hours.HasValue && nowSide.Hours.HasValue)
@@ -2153,8 +2114,8 @@ namespace PowerDial
             }
 
             _cardVsOriginal.Note += _similarSessions
-                ? " Similar CPU sessions selected in Insights; GPU/display use may differ."
-                : " All usage; workloads may differ. Filter similar sessions in Insights.";
+                ? " Similar CPU sessions selected in Power modes; GPU/display use may differ."
+                : " All usage; workloads may differ. Filter similar sessions in Power modes.";
             _cardVsOriginal.Fit();
             _cardVsOriginal.Invalidate();
         }
@@ -2471,7 +2432,7 @@ namespace PowerDial
             {
                 _compactNav.Visible = compact;
                 _compactNav.SetBounds(14, 10, Math.Max(100, ClientSize.Width - 28), 34);
-                int selected = Array.IndexOf(_pageKeys, _page);
+                int selected = Array.FindIndex(Pages, page => page.Key == _page);
                 if (_compactNav.SelectedIndex != selected) _compactNav.SelectedIndex = selected;
                 _compactNav.BringToFront();
             }
@@ -2797,7 +2758,7 @@ namespace PowerDial
             RefreshOverview();
             RefreshBasic();
             if (_page == "modes") RefreshModes();
-            if (_page == "insights") RefreshSessions();
+            if (_page == "charge") { RefreshSessions(); RefreshBatteryTools(); }
             UpdateCountdownTimer();
             if (!_fixesSeeded) { _fixesSeeded = true; RefreshFixes(); }
         }
@@ -2878,7 +2839,7 @@ namespace PowerDial
 
             _tray = new NotifyIcon { Icon = Icon, Visible = true, Text = "PowerDial", ContextMenuStrip = menu };
             _tray.DoubleClick += (s, e) => ShowFromTray();
-            _tray.BalloonTipClicked += (s, e) => { ShowFromTray(); SetPage("tools"); };
+            _tray.BalloonTipClicked += (s, e) => { ShowFromTray(); SetPage("charge"); _root.ScrollControlIntoView(_toolsCard); };
         }
 
         /// <summary>Actually exit, rather than hide. The tray menu and nothing else.</summary>
@@ -3171,8 +3132,8 @@ namespace PowerDial
                 if (draining) _chartWatts.Push(p.W);
                 RefreshHistory(false);
                 if (_page == "overview") RefreshOverview();
-                if (_page == "overview" || _page == "insights" || _page == "modes") RefreshBasic();
-                if (_page == "insights") RefreshSessions();
+                if (_page == "overview" || _page == "modes") RefreshBasic();
+                if (_page == "charge") RefreshSessions();
                 if (_page == "modes") RefreshModes();
                 if (_page == "health") RefreshBatteryCare();
             }

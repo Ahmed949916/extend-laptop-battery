@@ -78,22 +78,22 @@ down to 480 pixels and the app review down to 560 pixels (before display scaling
 - **Care plans:** desk, travel and storage advice, plus links to Microsoft's battery-care
   and Smart charging guidance. Choosing a plan changes advice only.
 - **OMEN charge limit** is available on HP board 8901 with BIOS F.24. Choose
-  **Enable charge limit** at the bottom of Overview or the top of Battery health
+  **Enable charge limit** on Overview or in Battery settings
   and approve the Windows administrator prompt. PowerDial requests elevation
   on launch while charge control is enabled or a pause needs recovery.
-  Use the **Resume at** and **Pause at** sliders and choose **Apply limits** to save them.
-  On AC, PowerDial pauses at the upper limit and releases its pause at the lower limit.
-  The defaults are 40% to resume and 70% to pause.
+  Choose **Configure** to open Battery settings. By default PowerDial discharges excess
+  charge to the maximum, pauses there, and allows charging again below that cap.
+  Enable **continuous charge cycling** and choose **Apply limits** to alternate between
+  discharge to the minimum and recharge to the maximum. The defaults are 40% and 70%.
+  **Stop discharging** interrupts the active discharge and suppresses further drawdowns
+  until you re-enable the limit or apply changed settings.
   While awake it checks every five seconds, including in the tray, and rechecks
   when Windows reports a power change or wake. Disabling the limit or quitting on AC returns
   a PowerDial-owned pause to automatic charging. After an interrupted exit, reopen
   PowerDial on AC to resume control. Charge checks require PowerDial to be running.
-  To bring a higher charge down with the cable connected, click **Discharge to**
-  followed by your upper limit. The OMEN switches to battery power during this
-  step, so Windows uses its battery settings. PowerDial keeps the system awake
-  and pauses charging when it reaches the upper limit. **Stop discharging** or
-  putting the system to sleep ends the drawdown early. After an interrupted exit,
-  reopening PowerDial recovers the firmware state before it handles a new request.
+  The OMEN switches to battery power during forced discharge even with the cable
+  connected. PowerDial keeps the system awake during this phase. Manual sleep
+  interrupts discharge, and reopening PowerDial recovers any outstanding firmware state.
 - **Health CSV export:** saves retained charge, AC state and capacity readings using UTC
   timestamps and a locale-independent format. It excludes process names. History retains
   three calendar months; comparisons use at most 90 days. Capacity recording starts with

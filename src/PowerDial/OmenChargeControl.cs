@@ -31,10 +31,15 @@ namespace PowerDial
 
         internal static bool CanStartDischarge(Config config, bool onAc, int? percent) =>
             config.OmenChargeLimitEnabled && config.OmenPauseOwned && !config.OmenReleasePending &&
-            !config.OmenDischargeOwned && onAc && percent > config.PauseChargePercent;
+            !config.OmenDischargeOwned && !config.ChargeDischargeStopped && onAc &&
+            percent > DischargeTarget(config);
+
+        internal static int DischargeTarget(Config config) =>
+            config.ContinuousChargeCycling ? config.ResumeChargePercent : config.PauseChargePercent;
 
         internal static bool ShouldContinueDischarge(Config config, bool requested, int? percent) =>
-            requested && config.OmenChargeLimitEnabled && config.OmenDischargeOwned && percent > config.PauseChargePercent;
+            requested && !config.ChargeDischargeStopped && config.OmenChargeLimitEnabled && config.OmenDischargeOwned &&
+            percent > DischargeTarget(config);
 
         internal static void StartDischarge(Config config, Func<byte> readMode, Action<OmenChargeMode> setMode, Func<bool> save)
         {
@@ -57,13 +62,17 @@ namespace PowerDial
         }
 
         internal static string Enforce(Config config, int percent, bool? charging,
-            Func<byte> readMode, Action<bool> setPaused, Func<bool> save)
+            Func<byte> readMode, Action<bool> setPaused, Func<bool> save, out bool confirmedPause)
         {
-            bool held = config.OmenPauseOwned && !config.OmenReleasePending;
+            confirmedPause = false;
+            bool held = config.ContinuousChargeCycling && !config.ChargeDischargeStopped &&
+                config.OmenPauseOwned && !config.OmenReleasePending;
             if (!ShouldHold(held, percent, config.ResumeChargePercent, config.PauseChargePercent))
             {
                 Release(config, readMode, setPaused, save);
-                return $"Charge limit on. Automatic charging allowed up to {config.PauseChargePercent}%.";
+                return config.ContinuousChargeCycling && !config.ChargeDischargeStopped
+                    ? $"Cycling {config.ResumeChargePercent}%–{config.PauseChargePercent}% · Charging allowed"
+                    : $"Charging allowed up to {config.PauseChargePercent}%";
             }
 
             byte mode = readMode();
@@ -79,8 +88,9 @@ namespace PowerDial
             {
                 if (config.OmenPauseOwned) SaveState(config, true, false, false, save);
                 if (charging != false) return "Waiting for Windows to confirm charging has stopped.";
+                confirmedPause = config.OmenPauseOwned;
                 return config.OmenPauseOwned
-                    ? $"Charging paused. Automatic charging resumes at {config.ResumeChargePercent}%."
+                    ? $"Holding at {percent}%"
                     : "HP firmware has paused charging.";
             }
             if (mode <= 1) return "Waiting for HP firmware to confirm the charging pause.";

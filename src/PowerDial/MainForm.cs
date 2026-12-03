@@ -2937,7 +2937,12 @@ namespace PowerDial
             menu.Items.Add("Open PowerDial", null, (s, e) => ShowFromTray());
             menu.Items.Add("Quit PowerDial", null, (s, e) => Quit());
 
-            _tray = new NotifyIcon { Icon = Icon, Visible = true, Text = "PowerDial", ContextMenuStrip = menu };
+            // The tray wants the small image from the icon file, not the window's large one
+            // scaled down - a 32 px battery squeezed to 16 is a smudge.
+            _tray = new NotifyIcon {
+                Icon = new Icon(Icon, SystemInformation.SmallIconSize),
+                Visible = true, Text = "PowerDial", ContextMenuStrip = menu
+            };
             _tray.DoubleClick += (s, e) => ShowFromTray();
             _tray.BalloonTipClicked += (s, e) => { ShowFromTray(); SetPage("advanced"); _root.ScrollControlIntoView(_alertsCard); };
         }
@@ -4280,8 +4285,16 @@ namespace PowerDial
             _log.AppendText(new string('-', 68) + Environment.NewLine);
         }
 
+        /// <summary>
+        /// The app's icon: the same multi-size file that is embedded in the exe, so the
+        /// window, the taskbar and the tray match what Explorer shows for the file. The
+        /// drawn 16 px fallback only runs if the resource is somehow missing.
+        /// </summary>
         static Icon MakeIcon()
         {
+            using (Stream s = typeof(MainForm).Assembly.GetManifestResourceStream("PowerDial.ico"))
+                if (s != null) return new Icon(s);
+
             using (Bitmap bmp = new Bitmap(16, 16))
             {
                 using (Graphics g = Graphics.FromImage(bmp))

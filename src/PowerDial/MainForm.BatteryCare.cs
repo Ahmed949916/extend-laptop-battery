@@ -223,7 +223,7 @@ namespace PowerDial
                 try
                 {
                     byte mode = OmenChargeControl.ReadMode();
-                    if ((mode == OmenChargeControl.Discharging && !onAc) ||
+                    if ((OmenChargeControl.IsDischarge(mode) && !onAc) ||
                         (onAc && Environment.TickCount64 < _dischargeAcDeadline))
                     {
                         int target = OmenChargeControl.DischargeTarget(config);

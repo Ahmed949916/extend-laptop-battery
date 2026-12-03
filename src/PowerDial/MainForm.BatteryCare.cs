@@ -45,6 +45,7 @@ namespace PowerDial
                 _root.Controls.Add(Place("advanced", _chargeLimit));
                 _chargeLimit.Apply.Click += (s, e) => { if (SaveChargeRange()) UpdateChargeLimit(); };
                 _chargeLimit.Toggle.Click += (s, e) => ToggleChargeLimit();
+                _chargeLimit.Admin.Click += (s, e) => RelaunchElevated();
                 _chargeLimit.Discharge.Click += (s, e) => RequestDischargeStop();
                 _chargeLimitPoll = new Timer { Interval = ChargeLimitPollMs };
                 _chargeLimitPoll.Tick += (s, e) =>
@@ -132,6 +133,7 @@ namespace PowerDial
             var power = BatteryMonitor.ReadChargeStatus();
             _chargeLimit.ShowCharge(power.Percent);
             var config = Config.Current;
+            _chargeLimit.ShowNeedsAdmin(!_elevated, config.OmenChargeLimitEnabled);
             _chargeLimit.Toggle.Text = !_elevated && OmenChargeControl.NeedsControl(config) ? "Run as administrator" :
                 config.OmenChargeLimitEnabled ? "Disable charge limit" : "Enable charge limit";
             if (_tray != null)

@@ -72,12 +72,12 @@ namespace PowerDial
         // where the label has moved on - "charge" is Battery use, "advanced" is Settings.
         static readonly (string Key, string Label, string Subtitle, string Group, bool NeedsBattery)[] Pages = {
             ("overview", "Overview", "", "", false),
-            ("charge", "Battery use", "How fast the battery drains, and how charge has moved.", "See", true),
-            ("health", "Battery health", "How much capacity is left, and how to keep it.", "See", true),
-            ("results", "Results", "What your changes have done to power draw, measured on this PC.", "See", true),
-            ("apps", "Apps", "What is keeping the processor or graphics chip busy.", "See", false),
-            ("modes", "Power modes", "Pick a mode, or let one switch on at low battery.", "Change", true),
-            ("advanced", "Settings", "Suggested fixes, charge limit, Windows power settings and alerts.", "Change", false),
+            ("charge", "Battery use", "How fast the battery drains, and how charge has moved.", "Measured on this PC", true),
+            ("health", "Battery health", "How much capacity is left, and how to keep it.", "Measured on this PC", true),
+            ("results", "Results", "What your changes have done to power draw, measured on this PC.", "Measured on this PC", true),
+            ("apps", "Apps", "What is keeping the processor or graphics chip busy.", "Measured on this PC", false),
+            ("modes", "Power modes", "Pick a mode, or let one switch on at low battery.", "Make changes", true),
+            ("advanced", "Settings", "Suggested fixes, charge limit, Windows power settings and alerts.", "Make changes", false),
             ("diagnostics", "Troubleshooting", "What this app changed, admin rights, your data, and starting over.", "", false)
         };
 
@@ -1218,6 +1218,23 @@ namespace PowerDial
         /// pixels below it that only scrolled. One list now, and nothing is hidden behind a
         /// mode - every section is one click away from every other.
         /// </summary>
+        /// <summary>The sidebar pictogram for a page, by key.</summary>
+        static NavGlyph GlyphOf(string key)
+        {
+            switch (key)
+            {
+                case "overview":    return NavGlyph.Home;
+                case "charge":      return NavGlyph.Drain;
+                case "health":      return NavGlyph.Cell;
+                case "results":     return NavGlyph.Bars;
+                case "apps":        return NavGlyph.Grid;
+                case "modes":       return NavGlyph.Dial;
+                case "advanced":    return NavGlyph.Sliders;
+                case "diagnostics": return NavGlyph.Wrench;
+                default:            return NavGlyph.None;
+            }
+        }
+
         void BuildRail()
         {
             _nav = new NavRail {
@@ -1234,8 +1251,9 @@ namespace PowerDial
             {
                 if (!Offered(i)) continue;
                 if (Pages[i].Group.Length > 0 && Pages[i].Group != group) _nav.AddGroup(Pages[i].Group);
+                else if (Pages[i].Group.Length == 0 && group.Length > 0) _nav.AddDivider();
                 group = Pages[i].Group;
-                _nav.Add(Pages[i].Key, Pages[i].Label);
+                _nav.Add(Pages[i].Key, Pages[i].Label).Glyph = GlyphOf(Pages[i].Key);
                 _offered.Add(Pages[i].Key);
             }
             _nav.SelectionChanged += (s, e) => SetPage(_nav.Selected);

@@ -67,7 +67,7 @@ namespace PowerDial
             int spanX = wide ? Pad + TimeW + Gap : Pad;
             int spanW = wide ? Width - Pad - NumW - Gap - spanX : width;
 
-            if (draw) Theme.Str(g, "Recent battery sessions", Theme.Head, Theme.Text, Pad, 18);
+            if (draw) Theme.Str(g, "Recent battery sessions", Theme.Head, Theme.Save, Pad, 18);
             float y = 52;
             if (draw) Theme.Wrap(g, Intro, Theme.Small, Theme.Dim, Pad, y, width);
             y += Theme.WrapHeight(g, Intro, Theme.Small, width) + 18;

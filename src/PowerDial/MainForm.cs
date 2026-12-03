@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace PowerDial
@@ -1075,6 +1076,36 @@ namespace PowerDial
         /// What changed is what decides - the sidebar, rather than a mode that hid features.
         /// </summary>
         void ShowPage(string key)
+        {
+            // Switching shows or hides some forty cards one at a time, and the refreshes
+            // that follow resize several of them. Each of those reflowed and repainted the
+            // column on its own, so for a split second the window showed half of one page
+            // over half of another. Freeze drawing and layout for the whole switch, then
+            // paint the finished page once.
+            bool frozen = _root.IsHandleCreated;
+            if (frozen) SendMessage(_root.Handle, WmSetRedraw, IntPtr.Zero, IntPtr.Zero);
+            _root.SuspendLayout();
+            try { ShowPageCore(key); }
+            finally
+            {
+                _root.ResumeLayout(true);
+                _root.AutoScrollPosition = Point.Empty;
+                if (frozen)
+                {
+                    SendMessage(_root.Handle, WmSetRedraw, new IntPtr(1), IntPtr.Zero);
+                    _root.Invalidate(true);
+                    _root.Update();
+                }
+            }
+        }
+
+        const int WmSetRedraw = 0x000B;
+
+        [DllImport("user32.dll")]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+        void ShowPageCore(string key)
         {
             // A page this PC does not offer - a battery page on a desktop, or a section
             // remembered from another machine - opens Overview instead.

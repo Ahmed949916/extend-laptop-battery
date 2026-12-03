@@ -227,17 +227,27 @@ namespace PowerDial
                 }
                 y += Scale(10);
             }
-            int left = pad;
-            void Button(PillButton button, int preferredWidth)
+            // The actions sit on the right edge, in reading order, as they do on the other
+            // cards; a row that will not fit wraps, and each row is right-aligned on its own.
+            var buttons = new System.Collections.Generic.List<(PillButton Button, int Width)>();
+            buttons.Add((Apply, Math.Min(width, Scale(130))));
+            if (!_locked) buttons.Add((Toggle, Math.Min(width, Scale(184))));
+            if (_showStop) buttons.Add((Discharge, Math.Min(width, Scale(155))));
+            int spacing = Scale(8), first = 0;
+            while (first < buttons.Count)
             {
-                int w = Math.Min(width, Scale(preferredWidth));
-                if (left > pad && left + w > pad + width) { left = pad; y += Scale(44); }
-                button.SetBounds(left, y, w, Scale(36));
-                left = button.Right + Scale(8);
+                int last = first, rowW = buttons[first].Width;
+                while (last + 1 < buttons.Count && rowW + spacing + buttons[last + 1].Width <= width)
+                    rowW += spacing + buttons[++last].Width;
+                int x = pad + width - rowW;
+                for (int i = first; i <= last; i++)
+                {
+                    buttons[i].Button.SetBounds(x, y, buttons[i].Width, Scale(36));
+                    x += buttons[i].Width + spacing;
+                }
+                first = last + 1;
+                if (first < buttons.Count) y += Scale(44);
             }
-            Button(Apply, 130);
-            if (!_locked) Button(Toggle, 184);
-            if (_showStop) Button(Discharge, 155);
             Height = y + Scale(36) + pad;
         }
 

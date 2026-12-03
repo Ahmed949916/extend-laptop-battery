@@ -7,12 +7,19 @@
     <AssemblyName>PowerDial</AssemblyName>
     <RootNamespace>PowerDial</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <ApplicationIcon></ApplicationIcon>
+    <!-- Embedded in the exe so Explorer, the browser's download list and the taskbar show
+         it; regenerate with scripts\make-icon.ps1. Also embedded as a resource below, so
+         the window and the tray load the same artwork at runtime. -->
+    <ApplicationIcon>PowerDial.ico</ApplicationIcon>
     <DebugType>embedded</DebugType>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="System.Management" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="PowerDial.ico" LogicalName="PowerDial.ico" />
   </ItemGroup>
 
 </Project>

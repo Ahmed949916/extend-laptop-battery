@@ -13,6 +13,11 @@ namespace PowerDial
         internal const byte Discharging = 2;
         const byte Paused = 4;
 
+        // Forced discharge reads back as 2 or 3 depending on the moment. If no PowerDial
+        // run owns it (a crash, or a non-admin copy took over), it keeps draining the pack
+        // on AC indefinitely, so the hold and release paths reclaim it instead of failing.
+        internal static bool IsDischarge(byte mode) => mode == 2 || mode == 3;
+
         internal static bool IsSupported()
         {
             using var bios = Registry.LocalMachine.OpenSubKey(@"HARDWARE\DESCRIPTION\System\BIOS");
@@ -76,7 +81,7 @@ namespace PowerDial
             }
 
             byte mode = readMode();
-            if (mode <= 1 || (mode == Paused && config.OmenPauseOwned && charging == true))
+            if (mode <= 1 || IsDischarge(mode) || (mode == Paused && config.OmenPauseOwned && charging == true))
             {
                 // Persist the recovery obligation before the firmware write.
                 SaveState(config, true, false, false, save);
@@ -99,7 +104,7 @@ namespace PowerDial
 
         internal static void Release(Config config, Func<byte> readMode, Action<bool> setPaused, Func<bool> save)
         {
-            if (!config.OmenPauseOwned) return;
+            if (!config.OmenPauseOwned && !IsDischarge(readMode())) return;
             if (!config.OmenReleasePending)
             {
                 // Remember the request across delayed read-back and a restart. A
@@ -108,7 +113,7 @@ namespace PowerDial
                 save();
             }
             byte mode = readMode();
-            if (mode == Paused)
+            if (mode == Paused || IsDischarge(mode))
             {
                 setPaused(false);
                 mode = readMode();

@@ -238,9 +238,8 @@ namespace PowerDial
         /// it is chosen and not only afterwards.</summary>
         public string WarnText = "";
 
-        /// <summary>Measured on this PC while this mode was in use. Null until earned.</summary>
-        public double? Watts;
-        public int Minutes;
+        // What a mode has measured here is not on this card: it is one row of "Observed
+        // averages by mode" on Results, which is the one place that figure lives.
 
         public readonly PillButton Use = new PillButton();
 
@@ -253,7 +252,6 @@ namespace PowerDial
         public readonly InfoDot Info = new InfoDot();
 
         const int TextX = 62;
-        const int RightW = 216;
 
         public ModeCard()
         {
@@ -276,9 +274,6 @@ namespace PowerDial
             string s = ModeName + ". " + Blurb;
             if (Current) s = ModeName + ", in use now. " + Blurb;
             if (WarnText.Length > 0) s += " " + WarnText + ".";
-            s += Watts.HasValue
-                ? " Measured here at " + Watts.Value.ToString("0.0") + " watts over " + Minutes + " minutes."
-                : " Not measured on this PC yet.";
             AccessibleName = s;
             Use.AccessibleName = "Use " + ModeName;
         }
@@ -298,13 +293,18 @@ namespace PowerDial
                 Info.Location = new Point(
                     (int)(TextX + g.MeasureString(ModeName, Theme.Section).Width + 8), 21);
 
-            int textW = Math.Max(120, Width - TextX - RightW - 20);
-            float blurbH = g.MeasureString(Blurb, Theme.Body, textW).Height;
+            float blurbH = g.MeasureString(Blurb, Theme.Body, BlurbWidth()).Height;
             int chipsY = (int)(48 + blurbH) + 14;
-            Height = Math.Max(146, chipsY + 26 + 20);
+            Height = Math.Max(118, chipsY + 26 + 20);
 
             Use.Location = new Point(Width - Use.Width - 24, Height - Use.Height - 20);
         }
+
+        /// <summary>The blurb runs the width of the card; nothing sits beside it.</summary>
+        int BlurbWidth() { return Math.Max(120, Width - TextX - 24); }
+
+        /// <summary>The chips share the bottom row with the button, so they stop short of it.</summary>
+        int ChipsWidth() { return Math.Max(120, Width - TextX - Use.Width - 48); }
 
         protected override void OnPaint(PaintEventArgs e)
         {
@@ -336,33 +336,19 @@ namespace PowerDial
             if (Current) StatusCard.Pill(g, x, 24, "IN USE NOW", Theme.Save);
             else if (WarnText.Length > 0) StatusCard.Pill(g, x, 24, WarnText, Theme.Spend);
 
-            int textW = Math.Max(120, Width - TextX - RightW - 20);
-            float blurbH = Theme.Wrap(g, Blurb, Theme.Body, Theme.Dim, TextX, 48, textW);
+            float blurbH = Theme.Wrap(g, Blurb, Theme.Body, Theme.Dim, TextX, 48, BlurbWidth());
             float cx = TextX;
             float cy = 48 + blurbH + 14;
+            int chipsW = ChipsWidth();
             foreach (string chip in Chips)
             {
                 SizeF cs = g.MeasureString(chip, Theme.Small);
                 int cw = (int)cs.Width + 18;
-                if (cx + cw > TextX + textW) break;          // never run under the right column
+                if (cx + cw > TextX + chipsW) break;          // never run under the button
                 Rectangle r = new Rectangle((int)cx, (int)cy, cw, 24);
                 Theme.FillRound(g, r, 4, Theme.Inset);
                 Theme.Str(g, chip, Theme.Small, Theme.Dim, cx + 9, cy + 4);
                 cx += cw + 8;
-            }
-
-            // What it actually cost here, or an honest blank.
-            float rx = Width - 24;
-            Theme.StrRight(g, "Measured here", Theme.Small, Theme.Mute, rx, 20);
-            if (Watts.HasValue)
-            {
-                Theme.StrRight(g, Watts.Value.ToString("0.0") + " W", Theme.Stat, Theme.Text, rx, 38);
-                Theme.StrRight(g, "over " + Minutes + " min", Theme.Small, Theme.Mute, rx, 66);
-            }
-            else
-            {
-                Theme.StrRight(g, "Not measured yet", Theme.Body, Theme.Dim, rx, 40);
-                Theme.StrRight(g, "use it for five minutes", Theme.Small, Theme.Mute, rx, 64);
             }
         }
     }
@@ -634,7 +620,9 @@ namespace PowerDial
         /// </summary>
         public readonly PillButton Detail = new PillButton();
 
-        public readonly PillButton Recheck = new PillButton();
+        // There was a Check again here as well. The scan already runs on its own after
+        // every change, and Settings keeps the one Check again beside the full list, so
+        // this card offers only the thing to do and the way to look first.
         bool _reflowing;
         int _successResultsY, _successActionsY;
         public int PassedChecks, UnavailableChecks;
@@ -661,13 +649,6 @@ namespace PowerDial
             Detail.Size = new Size(176, 38);
             Detail.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             Controls.Add(Detail);
-
-            Recheck.Text = "Check again";
-            Recheck.Icon = ButtonIcon.Refresh;
-            Recheck.BackColor = Theme.Panel;
-            Recheck.Size = new Size(150, 38);
-            Recheck.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            Controls.Add(Recheck);
         }
 
         public void Describe()
@@ -693,7 +674,7 @@ namespace PowerDial
                     _successResultsY = (int)Math.Ceiling(Math.Max(72, 24 + titleH + 8 + bodyH)) + 16;
                     _successActionsY = _successResultsY + (UnavailableChecks > 0 ? 80 : 64) + 24;
                     PlaceButtons(_successActionsY);
-                    Height = _successActionsY + Recheck.Height + 20;
+                    Height = _successActionsY + Detail.Height + 20;
                     return;
                 }
                 float warningBodyH = TextHeight(g, Body, Theme.Body, Width - 92);
@@ -706,9 +687,9 @@ namespace PowerDial
         }
 
         /// <summary>
-        /// The button pair, from the right edge inwards: Check again at the margin, the
+        /// The button pair, from the right edge inwards: the detail at the margin, the
         /// primary action to its left, and when there is nothing to apply and Act is
-        /// hidden, Check again takes the margin on its own. Placing from the left instead
+        /// hidden, the detail takes the margin on its own. Placing from the left instead
         /// left a hole where the missing button used to be.
         ///
         /// Called from Reflow, which runs when the content changes, and again on every
@@ -730,8 +711,6 @@ namespace PowerDial
             using (Graphics g = Graphics.FromImage(bmp))
             {
                 Theme.Quality(g);
-                x = Place(g, Recheck, x, y, Pad, H);
-                x -= Gap;
                 x = Place(g, Detail, x, y, Pad, H);
                 if (Act.Visible) { x -= Gap; Place(g, Act, x, y, Pad, H); }
             }
@@ -750,7 +729,7 @@ namespace PowerDial
         protected override void OnSizeChanged(EventArgs e)
         {
             base.OnSizeChanged(e);
-            if (_reflowing || Recheck == null) return;
+            if (_reflowing) return;
             if (!Warn)
             {
                 using (Bitmap bmp = new Bitmap(1, 1))
@@ -850,311 +829,139 @@ namespace PowerDial
     }
 
     /// <summary>
-    /// Which mode is in effect, read from the machine rather than from what the app last
-    /// wrote, and a way through to change it.
+    /// One line for each thing another page owns, with the way there.
+    ///
+    /// Overview used to carry the mode card, the busiest apps, the comparison with your
+    /// original settings and a second copy of the charge limit - four cards, each a smaller
+    /// telling of one that lives on another page, two of them with buttons that changed the
+    /// machine. Each is a sentence here now, and the button beside it opens the page that
+    /// says it in full. Nothing on this card writes anything.
     /// </summary>
-    public sealed class ModeSummaryCard : Card
+    public sealed class OverviewSummaryCard : Card
     {
-        public string Mode = "";
-        public string Blurb = "";
-        public bool Known;
-
-        /// <summary>Measured while this mode was in use. Null until it has earned one.</summary>
-        public double? Watts;
-        public int Minutes;
-
-        public readonly PillButton Change = new PillButton();
-
-        /// <summary>
-        /// How tall the mode box needs to be for its blurb at the current width.
-        ///
-        /// It was a constant 68 - two lines of 12px text - and the blurb is whatever the
-        /// mode's description happens to be. Original settings needs three lines in this
-        /// card, which is the narrower half of the pair, so the third was drawn outside
-        /// the rectangle GDI+ was clipping to and came out sliced through the middle.
-        /// </summary>
-        int _boxH = MinBoxH;
-
-        const int MinBoxH = 68;
-        const int BoxY = 70;
-
-        /// <summary>From the bottom of the box to the bottom of the card: the measured
-        /// figure and the air around it.</summary>
-        const int BelowBox = 74;
-
-        public ModeSummaryCard()
+        /// <summary>One row: what it is about, what it says now, and the page it opens.</summary>
+        public sealed class Line
         {
-            Height = BoxY + MinBoxH + BelowBox;
+            public string Caption = "";
+            public string Text = "";
+
+            /// <summary>Something needs attention - drawn in the alert colour, and said
+            /// in words too, so colour is not carrying it alone.</summary>
+            public bool Warn;
+
+            /// <summary>False when this PC has nothing to say here - no battery, no charge
+            /// control - so the row is left out rather than shown blank.</summary>
+            public bool Shown = true;
+
+            public PillButton Go;
+        }
+
+        public readonly List<Line> Lines = new List<Line>();
+
+        const int Pad = 20;
+        const int CaptionW = 168;
+        const int ButtonH = 30;
+        const int RowGap = 12;
+
+        int _fittedWidth = -1;
+
+        public OverviewSummaryCard()
+        {
+            Height = 120;
             AccessibleRole = AccessibleRole.Grouping;
-
-            Change.Text = "Change";
-            Change.BackColor = Theme.Panel;
-            Change.Size = new Size(110, 34);
-            Controls.Add(Change);
         }
 
-        public void Describe()
+        /// <summary>Add a row. The button is labelled with the page it opens, so it says
+        /// where it goes rather than "See all" or "Change".</summary>
+        public Line Add(string caption, string page)
         {
-            AccessibleName = Known ? "Power mode: " + Mode : "Power mode: custom settings";
-            AccessibleDescription = Blurb;
+            Line line = new Line();
+            line.Caption = caption;
+            line.Go = new PillButton {
+                Text = page, BackColor = Theme.Panel,
+                Size = new Size(TextRenderer.MeasureText(page, Theme.Title).Width + 40, ButtonH),
+                AccessibleName = "Open " + page
+            };
+            Lines.Add(line);
+            Controls.Add(line.Go);
+            return line;
+        }
+
+        int ButtonsW()
+        {
+            int w = 0;
+            foreach (Line l in Lines) if (l.Shown) w = Math.Max(w, l.Go.Width);
+            return w;
+        }
+
+        int TextW()
+        {
+            return Math.Max(120, Width - Pad * 2 - CaptionW - ButtonsW() - 16);
         }
 
         /// <summary>
-        /// Measure the blurb at the width this card actually got, and grow to fit it.
-        ///
-        /// Has to run after the width is settled and whenever the blurb changes, because
-        /// how many lines it wraps to depends on both. Returns the height so the caller
-        /// can level the card beside it.
+        /// How tall the card needs to be for its rows at the current width. Measures only:
+        /// a measurement that also resized the card would move everything under it before
+        /// the caller had decided anything, which is what the selftest guards against.
         /// </summary>
         public int MeasureHeight(Graphics g)
         {
-            float tx = 16 + (Known ? 24 : 0);
-            float textW = Math.Max(60, Math.Max(80, Width - 40) - tx - 14);
-            float blurbH = string.IsNullOrEmpty(Blurb)
-                ? 0
-                : g.MeasureString(Blurb, Theme.Small, (int)textW).Height;
-
-            _boxH = Math.Max(MinBoxH, (int)Math.Ceiling(30 + blurbH + 12));
-            // Measuring must not shrink the live control before its row is levelled.
-            return BoxY + _boxH + BelowBox;
-        }
-
-        protected override void OnSizeChanged(EventArgs e)
-        {
-            base.OnSizeChanged(e);
-            Change.Location = new Point(Math.Max(24, Width - Change.Width - 20), 18);
-        }
-
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            base.OnPaint(e);
-            Graphics g = e.Graphics;
-            Theme.Quality(g);
-
-            Theme.Str(g, "Power mode", Theme.Section, Theme.Save, 20, 20);
-
-            // Measured here rather than trusting _boxH, so a paint that arrives before
-            // Fit has run still draws a box the text fits inside.
-            float txIn = 16 + (Known ? 24 : 0);
-            int boxW = Math.Max(80, Width - 40);
-            float bw = Math.Max(60, boxW - txIn - 14);
-            float bh = string.IsNullOrEmpty(Blurb) ? 0 : g.MeasureString(Blurb, Theme.Small, (int)bw).Height;
-            int boxH = Math.Max(_boxH, (int)Math.Ceiling(30 + bh + 12));
-
-            Rectangle box = new Rectangle(20, BoxY, boxW, boxH);
-            Theme.FillRound(g, box, 6, Known ? Color.FromArgb(30, Theme.Save) : Theme.Inset,
-                            Known ? Theme.Save : Theme.Edge);
-
-            float tx = box.X + 16;
-            if (Known)
+            int y = Pad;
+            int shown = 0;
+            foreach (Line l in Lines)
             {
-                StatusCard.Tick(g, tx, box.Y + 14, 14, Theme.Save);
-                tx += 24;
+                if (!l.Shown) continue;
+                if (shown > 0) y += RowGap * 2 + 1;
+                y += RowHeight(g, l);
+                shown++;
             }
+            return shown == 0 ? 0 : y + Pad;
+        }
 
-            Theme.Str(g, Known ? Mode : "Custom settings", Theme.Body, Theme.Text, tx, box.Y + 9);
-            RectangleF bb = new RectangleF(tx, box.Y + 30, bw, bh + 4);
-            using (SolidBrush b = new SolidBrush(Theme.Dim))
-                g.DrawString(Blurb, Theme.Small, b, bb);
+        int RowHeight(Graphics g, Line l)
+        {
+            float h = Theme.WrapHeight(g, l.Text, Theme.Body, TextW());
+            return Math.Max(ButtonH, (int)Math.Ceiling(h));
+        }
 
-            // The lower half used to be empty. What it cost is measured already, so it
-            // goes here rather than being left to the Insights page alone. It follows the
-            // box down rather than sitting at fixed offsets, which is what made a longer
-            // blurb collide with it.
-            int below = box.Bottom + 14;
-            if (Watts.HasValue)
+        /// <summary>Size the card to its rows and put each button beside its row.</summary>
+        public void Fit()
+        {
+            using (Bitmap bmp = new Bitmap(1, 1))
+            using (Graphics g = Graphics.FromImage(bmp))
             {
-                Theme.Str(g, "Measured here", Theme.Small, Theme.Mute, 20, below);
-                Theme.Str(g, Watts.Value.ToString("0.0") + " W", Theme.Stat, Theme.Lead, 20, below + 18);
-                Theme.Str(g, "over " + Minutes + " min on battery", Theme.Small, Theme.Mute, 78, below + 24);
+                Theme.Quality(g);
+                int y = Pad;
+                int shown = 0;
+                foreach (Line l in Lines)
+                {
+                    l.Go.Visible = l.Shown;
+                    if (!l.Shown) continue;
+                    if (shown > 0) y += RowGap * 2 + 1;
+                    int rh = RowHeight(g, l);
+                    l.Go.Location = new Point(Width - Pad - l.Go.Width, y + (rh - ButtonH) / 2);
+                    y += rh;
+                    shown++;
+                }
+                _fittedWidth = Width;
+                Height = shown == 0 ? 0 : y + Pad;
             }
-            else
-            {
-                Theme.Str(g, "Not measured yet", Theme.Body, Theme.Dim, 20, below + 4);
-                Theme.Str(g, "use this mode for five minutes on battery", Theme.Small, Theme.Mute, 20, below + 26);
-            }
-
-            // "Read from Windows, not assumed." used to sit here. It was true of every
-            // figure on every card, which is the app's whole premise and stated in the
-            // page subtitles - repeating it under one card said nothing the others did
-            // not, and cost the card 30px to say it.
-        }
-    }
-
-    /// <summary>
-    /// What is actually keeping the processor busy.
-    ///
-    /// It was called "Where your watts go", which is not what it measures: these are
-    /// processor seconds, and attributing watts to a process is something this app
-    /// deliberately refuses to do. The heading now says what the bars are, and only the
-    /// busiest is drawn in amber - four amber bars made four ordinary processes look like
-    /// four problems.
-    /// </summary>
-    public sealed class TopAppsCard : Card
-    {
-        public sealed class Row
-        {
-            public string Name = "";
-            public double Seconds;
-            public bool Background;
-        }
-
-        public readonly List<Row> Rows = new List<Row>();
-        public string Empty = "";
-        public int WindowSeconds;
-
-        public readonly PillButton SeeAll = new PillButton();
-
-        public readonly PillButton ManageApps = new PillButton();
-
-        const int NameW = 128;
-        const int FigW = 74;
-        const int FirstRowY = 80;
-        const int Pitch = 22;
-
-        /// <summary>
-        /// Which row the pointer or the keyboard is on, or -1. A painted card has no child
-        /// control per row, so the row under the cursor has to be worked out from the
-        /// geometry the paint uses - kept here so both agree.
-        /// </summary>
-        int _hot = -1;
-        int _focusRow = -1;
-
-        readonly ToolTip _tip = new ToolTip();
-        string _tipFor = "";
-
-        public TopAppsCard()
-        {
-            // Four rows at 22px, then the footnote: 168 put the footnote on top of the
-            // fourth row. The height tracks ModeSummaryCard beside it - two cards in a row
-            // at different heights read as one of them having failed to finish.
-            Height = 212;
-            AccessibleRole = AccessibleRole.Grouping;
-
-            SeeAll.Text = "See all";
-            SeeAll.BackColor = Theme.Panel;
-            SeeAll.Size = new Size(104, 34);
-            Controls.Add(SeeAll);
-
-            ManageApps.Text = "Manage background apps";
-            ManageApps.Icon = ButtonIcon.List;
-            ManageApps.BackColor = Theme.Panel;
-            ManageApps.Size = new Size(244, 34);
-            Controls.Add(ManageApps);
-
-            // A tooltip is its own top-level window, so the full name is never clipped by
-            // the card or by the edge of the app the way an in-card overlay would be.
-            _tip.InitialDelay = 350;
-            _tip.ReshowDelay = 120;
-            _tip.ShowAlways = true;
-
-            // Reachable without a mouse: the names are the one thing on this card that
-            // can be cut off, so there has to be a way to read the rest of one.
-            TabStop = true;
-        }
-
-        /// <summary>The row at a point, or -1. The single definition of the row grid.</summary>
-        int RowAt(int y)
-        {
-            if (Rows.Count == 0) return -1;
-            int i = (y - FirstRowY + 4) / Pitch;
-            return (i >= 0 && i < Math.Min(4, Rows.Count)) ? i : -1;
-        }
-
-        void ShowTipFor(int row)
-        {
-            if (row < 0 || row >= Rows.Count) { HideTip(); return; }
-
-            string full = Rows[row].Name;
-            if (Rows[row].Background) full += "  (no window open)";
-            if (full == _tipFor) return;
-
-            _tipFor = full;
-            _tip.Show(full, this, 20 + NameW / 2, FirstRowY + row * Pitch + Pitch, 4000);
-        }
-
-        void HideTip()
-        {
-            if (_tipFor.Length == 0) return;
-            _tipFor = "";
-            _tip.Hide(this);
-        }
-
-        protected override void OnMouseMove(MouseEventArgs e)
-        {
-            int row = RowAt(e.Y);
-            if (row != _hot)
-            {
-                _hot = row;
-                if (row >= 0) ShowTipFor(row); else HideTip();
-                Invalidate();
-            }
-            base.OnMouseMove(e);
-        }
-
-        protected override void OnMouseLeave(EventArgs e)
-        {
-            if (_hot != -1) { _hot = -1; Invalidate(); }
-            HideTip();
-            base.OnMouseLeave(e);
-        }
-
-        protected override bool IsInputKey(Keys keyData)
-        {
-            return keyData == Keys.Up || keyData == Keys.Down || base.IsInputKey(keyData);
-        }
-
-        protected override void OnKeyDown(KeyEventArgs e)
-        {
-            int last = Math.Min(4, Rows.Count) - 1;
-            if (last >= 0 && (e.KeyCode == Keys.Down || e.KeyCode == Keys.Up))
-            {
-                Theme.KeyboardNav = true;
-                _focusRow = e.KeyCode == Keys.Down
-                    ? Math.Min(last, _focusRow + 1)
-                    : Math.Max(0, _focusRow < 0 ? 0 : _focusRow - 1);
-                ShowTipFor(_focusRow);
-                Invalidate();
-                e.Handled = true;
-            }
-            base.OnKeyDown(e);
-        }
-
-        protected override void OnEnter(EventArgs e)
-        {
-            if (_focusRow < 0 && Rows.Count > 0) { _focusRow = 0; ShowTipFor(0); }
+            Describe();
             Invalidate();
-            base.OnEnter(e);
-        }
-
-        protected override void OnLeave(EventArgs e)
-        {
-            _focusRow = -1;
-            HideTip();
-            Invalidate();
-            base.OnLeave(e);
-        }
-
-        protected override void Dispose(bool disposing)
-        {
-            if (disposing) _tip.Dispose();
-            base.Dispose(disposing);
         }
 
         public void Describe()
         {
-            if (Rows.Count == 0) { AccessibleName = "Most CPU-active apps. " + Empty; return; }
-            string s = "Most CPU-active apps. ";
-            for (int i = 0; i < Rows.Count; i++)
-                s += Rows[i].Name + " " + Rows[i].Seconds.ToString("0.0") + " seconds. ";
+            string s = "Summary. ";
+            foreach (Line l in Lines) if (l.Shown) s += l.Caption + ": " + l.Text + ". ";
             AccessibleName = s;
         }
 
         protected override void OnSizeChanged(EventArgs e)
         {
             base.OnSizeChanged(e);
-            SeeAll.Location = new Point(Math.Max(24, Width - SeeAll.Width - 20), 18);
-            if (ManageApps != null) ManageApps.Location = new Point(20, Height - 52);
+            // Fit sets the height, which lands back here; only a new width needs a refit.
+            if (Width != _fittedWidth && Lines.Count > 0) Fit();
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -1163,60 +970,27 @@ namespace PowerDial
             Graphics g = e.Graphics;
             Theme.Quality(g);
 
-            Theme.Str(g, "Most CPU-active apps", Theme.Section, Theme.Save, 20, 20);
-            Theme.Str(g, "CPU time over " + Math.Max(1, WindowSeconds) + " s; not energy use.",
-                      Theme.Small, Theme.Mute, 20, 44);
-
-            if (Rows.Count == 0)
+            int y = Pad;
+            int shown = 0;
+            int textX = Pad + CaptionW;
+            int textW = TextW();
+            foreach (Line l in Lines)
             {
-                Theme.Str(g, Empty, Theme.Small, Theme.Dim, 20, 76);
-                return;
-            }
-
-            double max = 0;
-            foreach (Row r in Rows) if (r.Seconds > max) max = r.Seconds;
-            if (max <= 0) max = 1;
-
-            int barMax = Math.Max(30, Width - 40 - NameW - FigW - 16);
-
-            int y = FirstRowY;
-            for (int i = 0; i < Rows.Count && i < 4; i++)
-            {
-                Row r = Rows[i];
-
-                // The name column is fixed so the bars and figures line up whatever is
-                // running - a long process name used to push nothing, it simply ran under
-                // the bar. Room is reserved for the BG marker on the rows that carry one.
-                float room = NameW - 10 - (r.Background ? 24 : 0);
-                string shown = Theme.Fit(g, r.Name, Theme.Small, room);
-
-                bool lit = i == _hot || (i == _focusRow && Focused);
-                Theme.Str(g, shown, Theme.Small, lit ? Theme.Lead : Theme.Text, 20, y);
-
-                if (r.Background)
+                if (!l.Shown) continue;
+                if (shown > 0)
                 {
-                    float nx = 20 + g.MeasureString(shown, Theme.Small).Width + 6;
-                    if (nx < 20 + NameW - 24)
-                        Theme.Str(g, "BG", Theme.Small, Theme.Mute, nx, y);
+                    y += RowGap;
+                    using (Pen p = new Pen(Theme.Edge, 1f)) g.DrawLine(p, Pad, y, Width - Pad, y);
+                    y += RowGap + 1;
                 }
-
-                Rectangle track = new Rectangle(20 + NameW, y + 4, barMax, 8);
-                Theme.FillRound(g, track, 4, Theme.Inset);
-                int bw = (int)Math.Round(r.Seconds / max * barMax);
-                if (bw < 2) bw = 2;
-                Theme.FillRound(g, new Rectangle(track.X, track.Y, bw, 8), 4,
-                                i == 0 ? Theme.Spend : Theme.Data);
-
-                Theme.StrRight(g, r.Seconds.ToString("0.0") + " s", Theme.Small, Theme.Dim,
-                               Width - 20, y);
-                y += Pitch;
+                int rh = RowHeight(g, l);
+                float th = Theme.WrapHeight(g, l.Text, Theme.Body, textW);
+                float ty = y + (rh - th) / 2f;
+                Theme.Str(g, l.Caption, Theme.Small, Theme.Mute, Pad, ty + 2);
+                Theme.Wrap(g, l.Text, Theme.Body, l.Warn ? Theme.Alert : Theme.Text, textX, ty, textW);
+                y += rh;
+                shown++;
             }
-
-            if (_focusRow >= 0 && Focused && Theme.KeyboardNav)
-                Theme.FocusRing(g, new Rectangle(16, FirstRowY + _focusRow * Pitch - 3,
-                                                 Math.Max(40, Width - 32), Pitch), 4);
-
-            Theme.Str(g, "BG marks an app with no window open.", Theme.Small, Theme.Mute, 20, Height - 76);
         }
     }
 
@@ -1250,25 +1024,15 @@ namespace PowerDial
         /// <summary>Shown in place of the figures while Idle or Waiting.</summary>
         public string Message = "";
 
-        public readonly PillButton Undo = new PillButton();
-
+        /// <summary>
+        /// Read-only. It used to carry a "Back to original settings" button, which did
+        /// exactly what the Original settings card on Power modes does - and this card
+        /// lives on Results, a page that only reports what was measured.
+        /// </summary>
         public SavingCard()
         {
             Height = 178;
             AccessibleRole = AccessibleRole.Grouping;
-
-            // Not "Undo that change": this restores every setting the app has ever
-            // written, not only the last one, and a button that says otherwise is lying
-            // about its blast radius. It is the same thing the Original settings card on
-            // Power modes does, named the same way so they read as one action.
-            //
-            // No glyph: the icon font is not reliably present on every install, and an
-            // empty square beside a label reads as a broken button.
-            Undo.Text = "Back to original settings";
-            Undo.BackColor = Theme.Panel;
-            Undo.Size = new Size(206, 34);
-            Undo.Visible = false;
-            Controls.Add(Undo);
         }
 
         /// <summary>
@@ -1301,7 +1065,7 @@ namespace PowerDial
                 using (Graphics g = Graphics.FromImage(bmp))
                 {
                     Theme.Quality(g);
-                    float h = Theme.WrapHeight(g, Message, Theme.Body, Math.Max(120, Width - 220));
+                    float h = Theme.WrapHeight(g, Message, Theme.Body, Math.Max(120, Width - 40));
                     Height = (int)Math.Ceiling(Math.Max(132, 76 + h + 18));
                 }
             }
@@ -1312,7 +1076,6 @@ namespace PowerDial
                     Height = 174 + (int)Math.Ceiling(Theme.WrapHeight(g, Detail, Theme.Small, Math.Max(120, Width - 40))) + 18;
             }
 
-            Undo.Visible = !Idle;
             Describe();
         }
 
@@ -1322,12 +1085,6 @@ namespace PowerDial
             AccessibleName = "Observed before and after. Before " +
                              Before.ToString("0.0") + " watts, now " + After.ToString("0.0") +
                              " watts, " + BeforeMinutes + " minutes before and " + Minutes + " since. " + Detail;
-        }
-
-        protected override void OnSizeChanged(EventArgs e)
-        {
-            base.OnSizeChanged(e);
-            Undo.Location = new Point(Math.Max(24, Width - Undo.Width - 20), 16);
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -1343,7 +1100,7 @@ namespace PowerDial
             if (Idle || Waiting)
             {
                 // 44px was two lines and every one of these messages is three or more.
-                Theme.Wrap(g, Message, Theme.Body, Theme.Dim, 20, 76, Math.Max(120, Width - 220));
+                Theme.Wrap(g, Message, Theme.Body, Theme.Dim, 20, 76, Math.Max(120, Width - 40));
                 return;
             }
 

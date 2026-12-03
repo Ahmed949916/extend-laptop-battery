@@ -82,12 +82,10 @@ namespace PowerDial
                 Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
                 try
                 {
-                    if (!PowerCfg.IsElevated() && OmenChargeControl.IsSupported() &&
-                        OmenChargeControl.NeedsControl(Config.Current))
-                    {
-                        try { StartElevated(); return; }
-                        catch (Win32Exception) { } // Continue with the tray app if elevation is declined.
-                    }
+                    // No elevation at launch, even with a charge limit switched on. It used to
+                    // relaunch elevated here, which put a UAC prompt in front of every start
+                    // and every sign-in. Elevation is asked for when someone changes the
+                    // limit, and until then Overview says plainly that it is not being held.
                     StartupScreen.Run();
                 }
                 catch (Exception ex)

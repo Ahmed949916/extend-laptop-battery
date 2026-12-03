@@ -9,7 +9,8 @@ namespace PowerDial
     {
         readonly BatteryToolsPolicy _batteryPolicy = new BatteryToolsPolicy();
         readonly List<HistPoint> _drainRecords = new List<HistPoint>();
-        BatteryToolsCard _toolsCard;
+        AlertsCard _alertsCard;
+        AutomationCard _automationCard;
         SessionSummaryCard _sessionsCard;
         double? _drainBaseline;
         long _monitorAt;
@@ -20,49 +21,55 @@ namespace PowerDial
 
         void BuildBatteryTools()
         {
-            _toolsCard = new BatteryToolsCard(Config.Current.BatteryTools) {
-                Width = W, Margin = new Padding(0, 0, 0, 10), Tag = "Battery settings"
-            };
-            _toolsCard.OptionsChanged += (s, e) => {
-                BatteryToolsOptions options = Config.Current.BatteryTools;
-                bool enabled = options.AutoEnabled;
-                int percent = options.AutoPercent, mode = options.AutoMode;
-                _toolsCard.ReadInto(options);
-                if (enabled != options.AutoEnabled || percent != options.AutoPercent || mode != options.AutoMode)
-                    Config.Current.BatteryState.AutoHandled = false;
-                _batteryPolicy.ResetWindow();
-                Config.Save();
-                RefreshBatteryTools();
-            };
-            _toolsCard.Snooze.Click += (s, e) => {
+            BatteryToolsOptions start = Config.Current.BatteryTools;
+            _alertsCard = new AlertsCard(start) { Width = W, Margin = new Padding(0, 10, 0, 10) };
+            _automationCard = new AutomationCard(start) { Width = W, Margin = new Padding(0, 10, 0, 10) };
+            _alertsCard.OptionsChanged += (s, e) => BatteryOptionsChanged(_alertsCard);
+            _automationCard.OptionsChanged += (s, e) => BatteryOptionsChanged(_automationCard);
+            _alertsCard.Snooze.Click += (s, e) => {
                 Config.Current.BatteryState.SnoozeUntil = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 3600;
                 _batteryPolicy.ResetWindow(); Config.Save(); RefreshBatteryTools();
             };
-            _toolsCard.Pause.Click += (s, e) => PauseAutomation("Paused from Battery settings");
-            _toolsCard.Resume.Click += (s, e) => {
+            _automationCard.Pause.Click += (s, e) => PauseAutomation("Paused from Power modes");
+            _automationCard.Resume.Click += (s, e) => {
                 Config.Current.BatteryState.PauseUntil = 0;
                 Config.Current.BatteryState.AutoHandled = false;
                 Config.Save(); Log("Battery automation re-armed; it will check the threshold on the next poll.");
                 RefreshBatteryTools();
             };
-            _toolsCard.Undo.Click += (s, e) => UndoAutomaticChange();
-            _root.Controls.Add(_toolsCard);
-            _root.Controls.SetChildIndex(_toolsCard, _root.Controls.GetChildIndex(_bottomPad));
+            _automationCard.Undo.Click += (s, e) => UndoAutomaticChange();
+            _root.Controls.Add(Place("advanced", _alertsCard));
+            _root.Controls.Add(Place("modes", _automationCard));
+            RefreshBatteryTools();
+        }
+
+        void BatteryOptionsChanged(BatteryOptionsCard card)
+        {
+            BatteryToolsOptions options = Config.Current.BatteryTools;
+            bool enabled = options.AutoEnabled;
+            int percent = options.AutoPercent, mode = options.AutoMode;
+            card.ReadInto(options);
+            if (enabled != options.AutoEnabled || percent != options.AutoPercent || mode != options.AutoMode)
+                Config.Current.BatteryState.AutoHandled = false;
+            _batteryPolicy.ResetWindow();
+            Config.Save();
             RefreshBatteryTools();
         }
 
         void RefreshBatteryTools()
         {
-            if (_toolsCard == null) return;
+            if (_alertsCard == null || _automationCard == null) return;
             BatteryToolsState state = Config.Current.BatteryState;
             long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             string automation = !Config.Current.BatteryTools.AutoEnabled ? "Automation is off." :
                 state.PauseUntil > now ? "Automation paused until " + LocalTime(state.PauseUntil) + "." :
                 state.AutoHandled ? "Threshold handled. Re-arms after charging or above the threshold + 5%." : "Automation is armed.";
-            string alerts = state.SnoozeUntil > now ? " Alerts snoozed until " + LocalTime(state.SnoozeUntil) + "." : "";
-            _toolsCard.Status.Text = Machine.HasBattery ? automation + alerts + "\n" + _lastBatteryMessage :
-                "This PC has no detected battery. Battery alerts and automation are inactive.";
-            _toolsCard.Undo.Enabled = state.Undo != null;
+            string alerts = state.SnoozeUntil > now ? "Alerts snoozed until " + LocalTime(state.SnoozeUntil) + ".\n" : "";
+            _alertsCard.Status.Text = Machine.HasBattery ? alerts + _lastBatteryMessage :
+                "This PC has no detected battery. Battery alerts are inactive.";
+            _automationCard.Status.Text = Machine.HasBattery ? automation :
+                "This PC has no detected battery. Automation is inactive.";
+            _automationCard.Undo.Enabled = state.Undo != null;
         }
 
         static string LocalTime(long unix) { return DateTimeOffset.FromUnixTimeSeconds(unix).LocalDateTime.ToString("t"); }
@@ -114,9 +121,9 @@ namespace PowerDial
             if (decision.Mode != 0)
             {
                 if (saved) ApplyAutomaticMode(decision.Mode);
-                else NotifyBattery("Automation was skipped because its state could not be saved. Check Diagnostics.");
+                else NotifyBattery("Automation was skipped because its state could not be saved. Check Troubleshooting.");
             }
-            if (_page == "charge" && Visible) RefreshBatteryTools();
+            if ((_page == "modes" || _page == "advanced") && Visible) RefreshBatteryTools();
         }
 
         void NotifyBattery(string message)
@@ -155,7 +162,7 @@ namespace PowerDial
             if (!Config.TrySave()) { NotifyBattery("Automation skipped: its undo record could not be saved."); return; }
             bool applied = WriteProfile(preset, null, true);
             NotifyBattery(applied ? "Battery at " + _bat.PercentOfFull + "%: applied " + preset.Friendly +
-                ". You can undo it in Battery settings." : "Automatic mode was only partly applied. Check Diagnostics or undo it in Battery settings.");
+                ". You can undo it on Power modes." : "Automatic mode was only partly applied. Check Troubleshooting, or undo it on Power modes.");
         }
 
         void UndoAutomaticChange()
@@ -168,7 +175,7 @@ namespace PowerDial
             { NotifyBattery("Undo skipped: the active power scheme has changed. Select the earlier scheme first."); return; }
             PauseAutomation("Undoing automatic settings");
             int failed = 0, restored = 0, skipped = 0;
-            RunBusy(_toolsCard.Undo, delegate {
+            RunBusy(_automationCard.Undo, delegate {
                 foreach (KeyValuePair<string, int> old in change.Before)
                 {
                     Knob knob = PowerCfg.Find(old.Key);

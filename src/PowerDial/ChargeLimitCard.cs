@@ -10,7 +10,6 @@ namespace PowerDial
         internal readonly Label Status;
         internal readonly Slider Resume, Pause;
         internal readonly ThemedCheckBox Cycling;
-        internal readonly PillButton Configure;
         readonly InfoDot _info;
         readonly Config _config;
         bool _showStop;
@@ -18,7 +17,7 @@ namespace PowerDial
         readonly Label _title, _charge, _resumeLabel, _pauseLabel;
         int? _percent;
 
-        internal ChargeLimitCard(Config config, bool compact = false)
+        internal ChargeLimitCard(Config config)
         {
             _config = config;
             Width = 648;
@@ -35,42 +34,36 @@ namespace PowerDial
             Discharge.Text = "Stop discharging";
             Discharge.Visible = false;
             Controls.Add(Discharge);
-            if (compact)
+            // Overview used to carry a compact second copy of this card, with its own
+            // toggle. It is one line in the Overview summary now, so there is one card.
+            Cycling = new ThemedCheckBox { Checked = config.ContinuousChargeCycling, Font = Theme.Body, ForeColor = Theme.Text, BackColor = Theme.Panel };
+            _info = new InfoDot { Heading = "Continuous charge cycling", AccessibleName = "About continuous charge cycling" };
+            Controls.Add(Cycling);
+            Controls.Add(_info);
+            _resumeLabel = AddText("", Theme.Body, Theme.Text);
+            Resume = AddSlider("Resume charging at (Min)", config.ResumeChargePercent, _resumeLabel);
+            _pauseLabel = AddText("", Theme.Body, Theme.Text);
+            Pause = AddSlider("Pause charging at (Max)", config.PauseChargePercent, _pauseLabel);
+            Apply = new PillButton { Text = "Apply limits" };
+            Controls.Add(Apply);
+            Apply.Enabled = false;
+            Resume.ValueChanged += (s, e) =>
             {
-                Configure = new PillButton { Text = "Configure", AccessibleName = "Configure battery settings" };
-                Controls.Add(Configure);
-            }
-            else
-            {
-                Cycling = new ThemedCheckBox { Checked = config.ContinuousChargeCycling, Font = Theme.Body, ForeColor = Theme.Text, BackColor = Theme.Panel };
-                _info = new InfoDot { Heading = "Continuous charge cycling", AccessibleName = "About continuous charge cycling" };
-                Controls.Add(Cycling);
-                Controls.Add(_info);
-                _resumeLabel = AddText("", Theme.Body, Theme.Text);
-                Resume = AddSlider("Resume charging at (Min)", config.ResumeChargePercent, _resumeLabel);
-                _pauseLabel = AddText("", Theme.Body, Theme.Text);
-                Pause = AddSlider("Pause charging at (Max)", config.PauseChargePercent, _pauseLabel);
-                Apply = new PillButton { Text = "Apply limits" };
-                Controls.Add(Apply);
-                Apply.Enabled = false;
-                Resume.ValueChanged += (s, e) =>
-                {
-                    Resume.Value = Math.Min(Resume.Value, Pause.Value - 1);
-                    UpdatePending();
-                };
-                Pause.ValueChanged += (s, e) =>
-                {
-                    if (Cycling.Checked) Pause.Value = Math.Max(Pause.Value, Resume.Value + 1);
-                    else if (Pause.Value <= Resume.Value)
-                    {
-                        Pause.Value = Math.Max(2, Pause.Value);
-                        Resume.Value = Pause.Value - 1;
-                    }
-                    UpdatePending();
-                };
-                Cycling.CheckedChanged += (s, e) => UpdatePending();
+                Resume.Value = Math.Min(Resume.Value, Pause.Value - 1);
                 UpdatePending();
-            }
+            };
+            Pause.ValueChanged += (s, e) =>
+            {
+                if (Cycling.Checked) Pause.Value = Math.Max(Pause.Value, Resume.Value + 1);
+                else if (Pause.Value <= Resume.Value)
+                {
+                    Pause.Value = Math.Max(2, Pause.Value);
+                    Resume.Value = Pause.Value - 1;
+                }
+                UpdatePending();
+            };
+            Cycling.CheckedChanged += (s, e) => UpdatePending();
+            UpdatePending();
             Status.TextChanged += (s, e) => Arrange();
             SizeChanged += (s, e) => Arrange();
             Arrange();
@@ -169,10 +162,9 @@ namespace PowerDial
                 button.SetBounds(left, y, w, Scale(36));
                 left = button.Right + Scale(8);
             }
-            if (Configure == null) Button(Apply, 130);
+            Button(Apply, 130);
             Button(Toggle, 184);
             if (_showStop) Button(Discharge, 155);
-            if (Configure != null) Button(Configure, 110);
             Height = y + Scale(36) + pad;
         }
 
@@ -183,8 +175,6 @@ namespace PowerDial
             Discharge.Visible = active;
             Arrange();
         }
-
-        internal void RefreshRange() => _range.Invalidate();
 
         Label AddText(string text, Font font, Color color)
         {

@@ -123,10 +123,10 @@ up. **Applying one goes through `WriteProfile`** — the single place a profile 
 the read-back invariant 3 requires cannot be forgotten in one path and not the other.
 `WriteFixes` is the same idea for a list of suggestions.
 
-**A tab** — the strip is built in `BuildNav`, from two parallel arrays: `names` are section
-headings registered by `Heading`/`WithInfo`, `labels` are what is drawn. A name that does
-not match a registered heading is skipped silently, so check the spelling. Every section
-stays on the one page — tabs scroll, they do not switch pages.
+**A page** — add a row to `Pages` in `MainForm.cs` (key, label, subtitle, group, whether
+it needs a battery), add its cards with `_root.Controls.Add(Place("<key>", card))`, and
+list them in the `OrderColumn` call if build order is not reading order. The sidebar and
+the compact picker are both built from `Pages`; nothing else to wire. Never rename a key.
 
 **A persisted field** — add it to the class in `History.cs`, `Config.cs` or `Baseline.cs`,
 then make sure the type is listed in `Json.cs`. Serialisation is source-generated, so a new
@@ -182,11 +182,13 @@ Six rules:
    at the moment Optimise ran; the "after" is `RuntimeAverage` over the points since
    `Config.OptimisedAtUnix`. Both sides come from this machine. Under ten recorded minutes
    afterwards it says it is still measuring rather than showing a figure.
-2. **Sections are hidden, not unbuilt.** `TagSections` walks the column once after it is
-   built and labels every control with the heading above it; `ApplyMode` flips `Visible` by
-   tag. Switching modes is instant and nothing is reconstructed — but a new card added to
-   `_root` is tagged automatically only because it is added *after* its heading, so keep
-   construction in section order.
+2. **Pages are hidden, not unbuilt.** Every control goes into `_root` as
+   `_root.Controls.Add(Place("<page key>", card))`, which records its page in `_home`;
+   `ShowPage` flips `Visible` from that map and constructs nothing, so switching is instant.
+   The page key must be one in `MainForm.Pages` or `Place` throws, and `ShowPage` throws
+   on any control in the column without a page - it runs at the end of `BuildUi`, so that
+   fails on the first launch. A card can no longer fall to Overview by default. Construction order
+   decides only where a card sits within its page, not which page it is on.
 3. **Basic must degrade.** No battery means no promise about battery life: `RefreshBasic`
    says so and hides the buttons and the table rather than showing blanks.
 4. **The mode is read from the machine, never assumed.** `Presets.Match()` compares the live
@@ -428,55 +430,55 @@ Each of these is a constraint the code depends on, not a preference.
 
 ## The window
 
-One scrolling column, about three screens long, with three things pinned above it in
-`_chrome`, in this order: the header instrument, the *Where your watts go* strip, and the
-bar of section buttons.
+A sidebar of pages on the left and one column of cards on the right. Nothing is pinned
+above the column; `_readout`, `_spark` and `_wattsStrip` are still built because other cards
+read from them, but they are never shown.
 
-- **The header does not scroll.** Draw, what is left, charge, health and the measured
-  average are why the app is open, so they stay on screen while you move a control.
-- **Nor does *Where your watts go*.** It sits directly under the header because the two
-  describe the same measurement window and are meant to be read together. Pinning costs
-  ~124px of permanent chrome, which is why it is dense: the measured total sits on the title
-  row, the note is one line, and it lists four processes. **Core-seconds, never watts per
-  process** — see the suggestions rules. The bar scales against the busiest process, not the
-  total, because a share-of-total bar would read as a share of the watts. `bg` marks a
-  process that owns no window.
-- **The section bar only moves you.** It scrolls the column — nothing is hidden behind a
-  tab. Keep every section on the one page.
-- **The current tab follows the scroll**, both ways, and clicking one scrolls there.
-  `MarkNav` picks the last section whose top has passed the viewport top.
-- **The active thing is outlined in green** - the section tab, the battery/plugged-in
-  switch, the profile buttons and the process-list sort toggles all share one marker, so
-  "you are here" reads the same everywhere. `PillButton.Tab` renders a tab strip: `Dim`
-  until hovered or current, then `Raise` plus a green underline on the bar's baseline — the
-  strip carries no outline, only the rule under the current tab; `Selected` on ordinary
-  buttons is `Raise` plus a green border. Green is spent here deliberately, so **hover must
-  not also be green**: it uses `Hair`, or hover and active look identical.
-- **The charts share one time range.** The 1h/6h/24h/7d/All buttons on *Power draw* set
-  `_rangeMin` and both charts move together — they are stacked and read against each other,
-  so showing six hours of watts beside a day of charge would invite the wrong comparison.
-  Changing range reseeds the watts chart rather than pushing to it: it is a rolling buffer
-  and has to be refilled from history.
-- **An `InfoDot` opens on hover and pins on click.** Hover alone was too brittle to be the
-  only way in — an 18px target that closed the instant the pointer drifted read as "the info
-  icons do nothing". There is a 220 ms grace period, the popup stays open while the pointer
-  is over it, and a click pins it until clicked again. **Never name a method `Hide` on a
-  `Control` subclass** — it shadows `Control.Hide()` and hides the widget itself.
-- **Section headings are a rule, a gap, then a 16px title.** The gap above is much larger
-  than the gap below — that is what attaches a heading to the cards under it. As a 13px
-  inline label it read as one more line of text floating between two sections.
-- **`Relayout` stretches the design width to the window** and caps the column at `WMax`; a
-  chart three thousand pixels wide is wider, not clearer. Everything is still built once at
-  `W`, so all the geometry arithmetic stays in one place.
+The pages are the `Pages` array in `MainForm.cs`, grouped by the question being asked:
 
-- **Work shows on the button that started it, not on a bar elsewhere.** `PillButton.Busy`
-  spins an arc where the label goes; `BeginBusy`/`BusyStep`/`EndBusy` drive it and
-  `RunBusy(btn, work)` wraps any single blocking call. Where the work is a countable list of
-  writes the count rides beside the arc, so applying a profile still says how far along it
-  is. The column is disabled throughout - queued clicks onto a half-written scheme are how
-  you get settings nobody asked for. **`EndBusy` must null-check and `IsDisposed`-check the
-  button**: `RefreshFixes` rebuilds the suggestion cards, so the button that started the
-  work is often gone by the time it finishes.
+| Key | Label | Group | Holds, in order |
+|---|---|---|---|
+| `overview` | Overview | - | battery status, the one thing to do, a summary line per other page |
+| `charge` | Battery use | See | unplugged sessions, charge levels, range buttons, Power draw + Charge over time |
+| `health` | Battery health | See | full-charge capacity, capacity trend, care routine |
+| `results` | Results | See | similar-sessions filter, vs original settings, cost by mode, before and after |
+| `apps` | Apps | See | graphics chip watch, Running now, Since recording began |
+| `modes` | Power modes | Change | one card per mode, switch mode at low battery |
+| `advanced` | Settings | Change | suggested fixes, charge limit (HP OMEN only), Windows settings, alerts |
+| `diagnostics` | Troubleshooting | - | activity log, run as admin, export your data, start over |
+
+- **"See" pages only read; "Change" pages write.** A card that writes to the machine does
+  not belong on a See page, and Overview writes nothing except through the advice card's
+  one button.
+- **The keys are stored, the labels are not.** `Config.SetSection` writes the key, so keys
+  keep their old names (`charge` is Battery use, `advanced` is Settings). Rename labels
+  freely; never rename a key.
+- **One home per card.** Overview summarises another page in one line of
+  `OverviewSummaryCard` and links there; it never carries a second copy of a card.
+- **A desktop is offered fewer pages.** `NeedsBattery` pages are left out of the sidebar and
+  the compact picker, and `ShowPage` sends a request for one to Overview. Within a page,
+  battery-only cards (alerts, summary lines) hide themselves.
+- **Order within a page is set in one place**: the `OrderColumn` call at the end of
+  `BuildUi`. Cards are built across four files in whatever order the code runs, so do not
+  reorder with `SetChildIndex` elsewhere.
+- **The compact picker lists the same pages as the sidebar** (`_offered`), in the same order.
+  It replaces the sidebar below `W + Rail + 34` px of client width.
+- **The sidebar foot steps aside on a short window.** "Run in background" and the status
+  block hide when they would overlap the last entry (`NavRail.ItemsBottom`).
+- **The two charts share one time range**, set by the button row above them on Battery use.
+  Changing range reseeds the watts chart rather than pushing to it.
+- **The active thing is outlined in green** - the current page, the battery/plugged-in
+  switch and the process-list sort toggles share one marker. Hover must not also be green.
+- **An `InfoDot` opens on hover and pins on click.** **Never name a method `Hide` on a
+  `Control` subclass** - it shadows `Control.Hide()` and hides the widget itself.
+- **Work shows on the button that started it.** `RunBusy` / `BeginBusy` / `EndBusy`;
+  `EndBusy` must null-check and `IsDisposed`-check the button, because `RefreshFixes`
+  rebuilds the suggestion cards under it.
+- **No elevation at launch.** An enabled HP OMEN charge limit is not enforced until the user
+  presses *Run as administrator* on Settings, and the Overview summary says so in the alert
+  colour. `Program.StartElevated` exists only for that button and *Run as admin*.
+- **`Relayout` stretches the design width to the window** and caps the column at `WMax`.
+  Everything is built once at `W`, so the geometry arithmetic stays in one place.
 
 ## Editing notes
 

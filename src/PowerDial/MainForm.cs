@@ -51,10 +51,12 @@ namespace PowerDial
         Label _healthPct;           // the headline percentage
         StatusCard _cardStatus;     // Overview: the battery, stated once
         AdviceCard _cardAdvice;     // Overview: the one thing worth doing
-        ModeSummaryCard _cardMode;  // Overview: which mode is in effect
-        TopAppsCard _cardApps;      // Overview: what is keeping the processor busy
-        OriginalCompareCard _cardVsOriginal;  // Overview: the settings you started with, against now
-        Panel _overviewPair;        // holds the mode and apps cards side by side
+        OverviewSummaryCard _cardSummary;     // Overview: one line per other page, with the way there
+        OverviewSummaryCard.Line _sumMode, _sumLimit, _sumResult, _sumApps;
+        string _resultLine = "";              // the summary's result, from all recorded use
+        OriginalCompareCard _cardVsOriginal;  // Results: the settings you started with, against now
+        Panel _rangeRow;            // Battery use: one range control over both charts
+        Panel _exportBox;           // Troubleshooting: the recorded history, as a file
         PageTitle _pageTitle;       // the name of the section on screen
         readonly List<ModeCard> _modeCards = new List<ModeCard>();
         Panel _profileRow;          // the old row of four identical buttons, now retired
@@ -63,15 +65,31 @@ namespace PowerDial
 
         NavRail _nav;               // the sidebar - the app's one navigation model
         Picker _compactNav;
-        static readonly (string Key, string Label, string Subtitle)[] Pages = {
-            ("overview", "Overview", ""),
-            ("charge", "Battery settings", "Charge history, unplugged sessions, alerts and automation."),
-            ("health", "Battery health", "Capacity, charge habits and battery care."),
-            ("modes", "Power modes", "Choose a profile and compare its measured power use."),
-            ("apps", "App activity", "Live CPU and memory use, background apps and recorded CPU time."),
-            ("advanced", "Power tuning", "Recommendations and individual settings for battery and AC power."),
-            ("diagnostics", "Diagnostics", "GPU checks, activity log and recovery tools.")
+        // Grouped by the question being asked. "See" pages only read; "Change" pages are
+        // where anything writes to the machine. Overview and Troubleshooting sit outside
+        // both: one is the summary of everything, the other is about the app itself.
+        // The keys are what Config.SetSection stores, so they keep their old names even
+        // where the label has moved on - "charge" is Battery use, "advanced" is Settings.
+        static readonly (string Key, string Label, string Subtitle, string Group, bool NeedsBattery)[] Pages = {
+            ("overview", "Overview", "", "", false),
+            ("charge", "Battery use", "How fast the battery drains, and how charge has moved.", "See", true),
+            ("health", "Battery health", "How much capacity is left, and how to keep it.", "See", true),
+            ("results", "Results", "What your changes have done to power draw, measured on this PC.", "See", true),
+            ("apps", "Apps", "What is keeping the processor or graphics chip busy.", "See", false),
+            ("modes", "Power modes", "Pick a mode, or let one switch on at low battery.", "Change", true),
+            ("advanced", "Settings", "Suggested fixes, charge limit, Windows power settings and alerts.", "Change", false),
+            ("diagnostics", "Troubleshooting", "What this app changed, admin rights, your data, and starting over.", "", false)
         };
+
+        /// <summary>
+        /// Whether this PC has anything to show on a page. Four pages are about the battery
+        /// and say nothing on a desktop, so they are left out of the sidebar rather than
+        /// offered and then shown empty.
+        /// </summary>
+        static bool Offered(int index) { return !Pages[index].NeedsBattery || Machine.HasBattery; }
+
+        /// <summary>The pages this PC offers, in sidebar order - what the compact picker lists.</summary>
+        readonly List<string> _offered = new List<string>();
         PillButton _background;     // sidebar footer action: put the window away
         StatusBlock _status;        // battery summary pinned to the foot of the sidebar
         string _page = "overview";  // which section is on screen
@@ -80,22 +98,21 @@ namespace PowerDial
         /// Read from the machine after any change, and written into every history point.</summary>
         int _modeCode;
 
-        // What the mode in effect has measured here, worked out by RefreshBasic on its
-        // once-a-minute pass over the history so the 15-second poll does not have to.
-        double? _modeCardWatts;
-        int _modeCardMinutes;
         Label _wattsTotal;          // the measured figure the list is describing
-        readonly Dictionary<string, Control> _sections = new Dictionary<string, Control>();
+        // The page each control in the column lives on - the only thing ShowPage consults.
+        // Written by Place as each control is added; a control in the column with no entry
+        // makes ShowPage throw rather than land on Overview by default.
+        readonly Dictionary<Control, string> _home = new Dictionary<Control, string>();
+        const string EveryPage = "*";   // the page title and the floor, shown on all pages
         Readout _readout;
         Sparkline _spark;
         Panel _basicBox;
-        SectionToggle _basicToggle, _logToggle;
+        SectionToggle _basicToggle;
         Panel _logBox, _logButtons;
         Panel _procControls;        // the sort / filter row above the process table
         int _procDividerX = -1;     // where the rule between the two groups goes
         TextBox _log;
-        Panel _watchList, _watchButtons, _watchBox;
-        SectionToggle _watchToggle;
+        Panel _watchList, _watchButtons;
         Card _watchCard;
         Label _watchSummary;
         Panel _fixList, _fixButtons;
@@ -443,7 +460,7 @@ namespace PowerDial
                 "A few things cannot be fixed by writing a setting - background apps and whatever is " +
                 "holding a discrete GPU awake. Those open the Windows page where you do it yourself " +
                 "rather than pretending to be fixed."));
-            _root.Controls.Add(fixHead);
+            _root.Controls.Add(Place("advanced", fixHead));
 
             // One card, read top to bottom: the verdict, what it rests on in a line under
             // it, the suggestions, every check that ran, and the actions closing the card
@@ -506,34 +523,15 @@ namespace PowerDial
             _fixCard.SizeChanged += (s, e) => LayOutFixButtons();
             LayOutFixButtons();
 
-            _root.Controls.Add(_fixCard);
+            _root.Controls.Add(Place("advanced", _fixCard));
 
             // ---------------------------------------------------------- profiles
-            _root.Controls.Add(Heading("Profiles", "each one writes the battery side only",
-                "Four tested combinations of the settings below, and the settings this laptop " +
-                "arrived with. This is what each one actually sets.\n\n" +
-                "Balanced is the sensible default on any machine. Battery saver trades responsiveness " +
-                "for the last watt or so; Max battery goes further still and is the only one that " +
-                "turns boost off outright. Performance lets the CPU off the leash while still on " +
-                "battery.\n\n" +
-                "Apply one, then watch the power draw chart for a minute - what each is worth " +
-                "depends entirely on the hardware.\n\n" +
-                "Every profile writes the on-battery side only. What happens when you are plugged " +
-                "in is never touched, which is what made all of this safe to experiment with."));
-
             _profileRow = new Panel { Width = W, Height = 40, BackColor = Theme.Ink, Margin = new Padding(0, 0, 0, 8) };
             _presetBtns.AddRange(BuildProfileRow(_profileRow, Presets.All, 36, (p, b) => WriteProfile(p, b)));
-            _root.Controls.Add(_profileRow);
-
-            // There was a "Restore original settings" button and a line of explanation
-            // here, tagged into this section and so shown at the foot of Power modes. Both
-            // are gone: the way back is the Original settings card in the list above, which
-            // says the same thing, carries what it measured, and shows whether you are on
-            // it - none of which a lone button below the cards could do.
-
+            _root.Controls.Add(Place("modes", _profileRow));
 
             // ---------------------------------------------------------- impact knobs
-            _root.Controls.Add(Accent(Heading("What changes your watts", "the settings worth tuning",
+            _root.Controls.Add(Place("advanced", Accent(Heading("What changes your watts", "the settings worth tuning",
                 "The settings that change how much power this PC draws while you are using it. " +
                 "Everything here is applied to the battery side only, and anything Windows does " +
                 "not define on this hardware is left out rather than shown dead.\n\n" +
@@ -543,12 +541,12 @@ namespace PowerDial
                 "Timeouts and lid behaviour live under Basic settings instead, because they change " +
                 "nothing while you are actually at the keyboard.\n\n" +
                 "The switch chooses which side you are editing. Battery is the default and the only " +
-                "side the profiles, the suggestions and the restore point ever write.")));
+                "side the profiles, the suggestions and the restore point ever write."))));
 
-            _root.Controls.Add(BuildSideSwitch());
+            _root.Controls.Add(Place("advanced", BuildSideSwitch()));
 
             foreach (Knob k in PowerCfg.Knobs)
-                if (!k.Basic && PowerCfg.Exists(k)) _root.Controls.Add(BuildRow(k));
+                if (!k.Basic && PowerCfg.Exists(k)) _root.Controls.Add(Place("advanced", BuildRow(k)));
 
             // ---------------------------------------------------------- basic knobs
             _basicToggle = new SectionToggle {
@@ -560,7 +558,7 @@ namespace PowerDial
                 _basicBox.Visible = _basicToggle.Expanded;
                 _root.PerformLayout();
             };
-            _root.Controls.Add(WithInfo(_basicToggle, "Basic settings",
+            _root.Controls.Add(Place("advanced", WithInfo(_basicToggle, "Basic settings",
                 "Timeouts and lid behaviour. Collapsed because none of them change how much " +
                 "power you draw while you are actually using the laptop.\n\n" +
                 "They still matter once you walk away: the screen-off timeout saves up to 4 W, " +
@@ -568,7 +566,7 @@ namespace PowerDial
                 "The lid action was set to Do nothing when this machine was first examined, " +
                 "which is exactly that failure.\n\n" +
                 "Nothing is hidden from you here. It is sorted by whether it affects runtime " +
-                "while you work."));
+                "while you work.")));
 
             _basicBox = new FlowLayoutPanel {
                 Width = W, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
@@ -577,48 +575,44 @@ namespace PowerDial
             };
             foreach (Knob k in PowerCfg.Knobs)
                 if (k.Basic && PowerCfg.Exists(k)) _basicBox.Controls.Add(BuildRow(k));
-            _root.Controls.Add(_basicBox);
+            _root.Controls.Add(Place("advanced", _basicBox));
 
             // ---------------------------------------------------------- analytics
-            _root.Controls.Add(Accent(Heading("Analytics", "recorded here, kept on disk",
-                "Everything in this section is measured on this PC and written to " +
-                "%LOCALAPPDATA%\\PowerDial\\history, one line a minute, so it survives restarts " +
-                "instead of starting from nothing every launch.\n\n" +
-                "Power draw is the timed battery counter. Charge over time spans previous runs, " +
-                "amber where you were on battery.\n\n" +
-                "Running now is a live sample of every process, grouped by name. Since recording " +
-                "began is the cumulative tally - the process that has actually burned the most CPU " +
-                "across every session, which is the one costing you runtime.\n\n" +
-                "Background means no instance of it owns a visible window. Those are the ones worth " +
-                "questioning, because you are not the one using them.")));
-
             BuildModeComparisons();
+
+            // How far back to look, above the card rather than inside it. Both charts move
+            // together - they are stacked and read against each other, so showing six
+            // hours of watts beside a day of charge would invite exactly the wrong
+            // comparison. Inside the card the buttons sat on the first chart's title row
+            // and read as belonging to that chart alone.
+            _rangeRow = new Panel { Width = W, Height = 34, BackColor = Theme.Ink, Margin = new Padding(0, 4, 0, 6) };
+            _rangeRow.Controls.Add(new Label {
+                Text = "Both charts show the last", Location = new Point(2, 7), AutoSize = true,
+                Font = Theme.Small, ForeColor = Theme.Dim, BackColor = Theme.Ink });
+            int[] mins = { 60, 360, 1440, 10080, 0 };
+            string[] rlabels = { "1h", "6h", "24h", "7d", "All" };
+            int rx = W;
+            for (int i = rlabels.Length - 1; i >= 0; i--)
+            {
+                int localMin = mins[i];
+                PillButton rb = new PillButton {
+                    Text = rlabels[i], Size = new Size(46, 26), BackColor = Theme.Ink,
+                    Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                    Selected = mins[i] == _rangeMin,
+                    AccessibleName = "Show the last " + rlabels[i]
+                };
+                rx -= rb.Width + (i == rlabels.Length - 1 ? 0 : 6);
+                rb.Location = new Point(rx, 4);
+                rb.Click += (s, e) => SetRange(localMin);
+                _rangeBtns.Add(rb);
+                _rangeRow.Controls.Add(rb);
+            }
+            _root.Controls.Add(Place("charge", _rangeRow));
 
             Card ac = new Card { Width = W, Height = 352, Margin = new Padding(0, 0, 0, 10) };
             ac.Controls.Add(new Label {
                 Text = "Power draw", Location = new Point(14, 10), AutoSize = true,
                 Font = Theme.Section, ForeColor = Theme.Save, BackColor = Theme.Panel });
-
-            // How far back to look. Both charts move together - they are stacked and read
-            // against each other, so showing six hours of watts beside a day of charge
-            // would invite exactly the wrong comparison.
-            int[] mins = { 60, 360, 1440, 10080, 0 };
-            string[] rlabels = { "1h", "6h", "24h", "7d", "All" };
-            int rx = W - 30;
-            for (int i = rlabels.Length - 1; i >= 0; i--)
-            {
-                int localMin = mins[i];
-                PillButton rb = new PillButton {
-                    Text = rlabels[i], Size = new Size(46, 24), BackColor = Theme.Panel,
-                    Anchor = AnchorStyles.Top | AnchorStyles.Right,
-                    Selected = mins[i] == _rangeMin
-                };
-                rx -= rb.Width + 6;
-                rb.Location = new Point(rx, 8);
-                rb.Click += (s, e) => SetRange(localMin);
-                _rangeBtns.Add(rb);
-                ac.Controls.Add(rb);
-            }
 
             _chartWatts = new LineChart {
                 Location = new Point(14, 42), Size = new Size(W - 30, 118), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
@@ -634,11 +628,11 @@ namespace PowerDial
                 Location = new Point(14, 302), Size = new Size(W - 30, 34), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 Font = Theme.Small, ForeColor = Theme.Dim, BackColor = Theme.Panel };
             ac.Controls.Add(_histLabel);
-            _root.Controls.Add(ac);
+            _root.Controls.Add(Place("charge", ac));
 
             Card pc = new Card { Width = W, Height = 342, Margin = new Padding(0, 0, 0, 10) };
             _procLabel = new Label {
-                Text = "Most CPU-active apps", Location = new Point(14, 10), Size = new Size(300, 20),
+                Text = "Running now", Location = new Point(14, 10), Size = new Size(300, 20),
                 Font = Theme.Section, ForeColor = Theme.Save, BackColor = Theme.Panel,
                 // The controls share this line. When the window is too narrow for both,
                 // the heading gives way rather than the buttons wrapping or landing on
@@ -700,7 +694,7 @@ namespace PowerDial
                 Location = new Point(14, 294), Size = new Size(244, 34), BackColor = Theme.Panel };
             manageApps.Click += (s, e) => ManageBackgroundApps();
             pc.Controls.Add(manageApps);
-            _root.Controls.Add(pc);
+            _root.Controls.Add(Place("apps", pc));
 
             Card oc = new Card { Width = W, Height = 216, Margin = new Padding(0, 0, 0, 10) };
             oc.Controls.Add(new Label {
@@ -733,7 +727,7 @@ namespace PowerDial
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right, SortByCpu = true, CpuHeader = "cpu minutes", CpuSuffix = " min", CpuFormat = "0.0",
                 MemHeader = "peak memory", Empty = "nothing recorded yet" };
             oc.Controls.Add(_offTable);
-            _root.Controls.Add(oc);
+            _root.Controls.Add(Place("apps", oc));
 
             // Battery health is not an insight about your usage - it is a fact about the
             // hardware, it changes over months rather than minutes, and nothing in this app
@@ -766,38 +760,22 @@ namespace PowerDial
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 Font = Theme.Small, ForeColor = Theme.Dim, BackColor = Theme.Panel };
             hc.Controls.Add(_healthNote);
-            _root.Controls.Add(hc);
-
-            // ---------------------------------------------------------- more
-            // Both of these are collapsed and neither is needed on a normal day, so they
-            // share one heading and one tab rather than spending two slots in a bar that
-            // has to stay scannable.
-            _root.Controls.Add(Heading("More", "the two sections most people never open",
-                "Two things that matter occasionally rather than daily, kept collapsed so they " +
-                "cost nothing until you want them.\n\n" +
-                "GPU watch is the one that catches a discrete GPU being held awake, which on a " +
-                "switchable-graphics laptop is worth more than every other setting in this app put " +
-                "together. It is quiet because the answer is usually 'nothing is', and on a desktop " +
-                "or single-GPU laptop there is nothing for it to find at all.\n\n" +
-                "Activity is the log of everything this app has changed, with each write read back " +
-                "from the registry to confirm it stuck. It opens by itself when something fails, so " +
-                "if you have never seen it, nothing has gone wrong."));
+            _root.Controls.Add(Place("health", hc));
 
             // ---------------------------------------------------------- gpu watch
-            // Collapsed like Activity: on most machines it reports nothing to do, and on a
-            // desktop or single-GPU laptop there is nothing here at all. It stays one click
-            // away rather than taking a screen of space to say "all clear".
-            _watchToggle = new SectionToggle {
-                Width = W, Caption = "GPU watch",
-                Sub = "Suspected GPU drain - separate from CPU activity",
-                Margin = new Padding(0, 10, 0, 0)
-            };
-            _watchToggle.Toggled += (s, e) => {
-                _watchBox.Visible = _watchToggle.Expanded;
-                _root.PerformLayout();
-            };
-            _root.Controls.Add(WithInfo(_watchToggle, "GPU watch",
-                "On a laptop with both integrated and discrete graphics, the discrete GPU is meant to " +
+            // First on Apps, and open: what holds the graphics chip awake costs more than
+            // anything in the process list under it, and it reads 0% in Task Manager. It
+            // was collapsed on Diagnostics, which is the last place anyone looks for "what
+            // is using my battery". On a PC with nothing to keep asleep it is one line.
+            _watchCard = new Card { Width = W, Height = 304, Margin = new Padding(0, 0, 0, 10) };
+            Label watchTitle = new Label {
+                Text = "Graphics chip", Location = new Point(14, 10), AutoSize = true,
+                Font = Theme.Section, ForeColor = Theme.Save, BackColor = Theme.Panel };
+            _watchCard.Controls.Add(watchTitle);
+            _watchCard.Controls.Add(new InfoDot {
+                Location = new Point(14 + TextRenderer.MeasureText("Graphics chip", Theme.Section).Width + 6, 12),
+                BackColor = Theme.Panel, Heading = "Graphics chip",
+                Body = "On a laptop with both integrated and discrete graphics, the discrete GPU is meant to " +
                 "power down when nothing needs it. An awake but idle one can draw anywhere from " +
                 "about 5 W to over 20 W depending on the part, while reporting 0% utilisation - " +
                 "which is why it hides so well in Task Manager.\n\n" +
@@ -809,29 +787,22 @@ namespace PowerDial
                 "their scheduled tasks achieves nothing - the per-app Background apps permission is " +
                 "the setting that holds, and a vendor update can quietly switch it back on.\n\n" +
                 "On a desktop, or a single-GPU laptop, there is nothing here to keep asleep and the " +
-                "panel says so."));
-
-            _watchBox = new FlowLayoutPanel {
-                Width = W, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                FlowDirection = FlowDirection.TopDown, WrapContents = false,
-                BackColor = Theme.Ink, Margin = new Padding(0), Visible = false
-            };
-
-            _watchCard = new Card { Width = W, Height = 278, Margin = new Padding(0, 0, 0, 10) };
+                "panel says so."
+            });
 
             _watchSummary = new Label {
-                Location = new Point(14, 12), Size = new Size(W - 30, 22),
+                Location = new Point(14, 38), Size = new Size(W - 30, 22),
                 Font = Theme.Title, ForeColor = Theme.Save, BackColor = Theme.Panel, Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
             };
             _watchCard.Controls.Add(_watchSummary);
 
             _watchList = new Panel {
-                Location = new Point(14, 40), Size = new Size(W - 30, 180), BackColor = Theme.Panel, Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+                Location = new Point(14, 66), Size = new Size(W - 30, 180), BackColor = Theme.Panel, Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
             };
             _watchCard.Controls.Add(_watchList);
 
             _watchButtons = new Panel {
-                Location = new Point(14, 228), Size = new Size(W - 30, 38), BackColor = Theme.Panel, Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+                Location = new Point(14, 254), Size = new Size(W - 30, 38), BackColor = Theme.Panel, Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
             };
             // These were hand-placed and wrong: "Check again" ran to x=140 while "Open
             // Windows settings" began at x=134, so they overlapped by six pixels, and the
@@ -844,32 +815,29 @@ namespace PowerDial
             PillButton opensettings = new PillButton { Text = "Open Windows settings", Icon = ButtonIcon.External };
             opensettings.Click += (s, e) => GpuWatch.OpenBackgroundAppsSettings();
 
-            PillButton reread = new PillButton { Text = "Re-read everything" };
-            reread.Click += (s, e) => RunBusy(reread, delegate {
-                LoadValues(); RefreshWatch(); Log("Re-read every setting from the registry."); }, true);
-
-            LayOutRow(_watchButtons, 3, recheck, opensettings, reread);
+            // "Re-read everything" was a third button here. It re-read the power settings,
+            // which is not what this card is about, and Check again on Settings does it.
+            LayOutRow(_watchButtons, 3, recheck, opensettings);
             _watchCard.Controls.Add(_watchButtons);
-
-            _watchBox.Controls.Add(_watchCard);
-            _root.Controls.Add(_watchBox);
+            _root.Controls.Add(Place("apps", _watchCard));
 
             // ---------------------------------------------------------- log
-            _logToggle = new SectionToggle { Width = W, Caption = "Activity", Sub = "what this app changed", Margin = new Padding(0, 4, 0, 0) };
-            _logToggle.Toggled += (s, e) => { _logBox.Visible = _logToggle.Expanded; _root.PerformLayout(); };
-            _root.Controls.Add(WithInfo(_logToggle, "Activity",
+            // Open, not behind a chevron. It is the first thing on the page you come to when
+            // something has gone wrong, and a failure used to open it from wherever you
+            // were - which, collapsed on the last page, nobody saw happen.
+            _root.Controls.Add(Place("diagnostics", Accent(Heading("Activity", "what this app changed",
                 "Everything this app changed, in order, with timestamps. It is kept on disk at " +
                 "%LOCALAPPDATA%\\PowerDial\\activity.log, so it survives closing the app and " +
                 "spans sessions - the entries above the rule are from previous runs.\n\n" +
                 "Each write is read straight back from the registry afterwards. If a value did " +
                 "not stick, this is where it says so and shows what it actually reads, rather " +
-                "than claiming success. It opens by itself when something fails.\n\n" +
+                "than claiming success.\n\n" +
                 "Useful when a setting needs administrator rights: the message will say so, and " +
                 "Run as admin restarts the app elevated.\n\n" +
                 "The file is trimmed to its most recent entries once it passes half a megabyte, " +
-                "which ordinary use never reaches."));
+                "which ordinary use never reaches."))));
 
-            _logBox = new Panel { Width = W, Height = 248, BackColor = Theme.Ink, Visible = false, Margin = new Padding(0, 0, 0, 8) };
+            _logBox = new Panel { Width = W, Height = 248, BackColor = Theme.Ink, Margin = new Padding(0, 0, 0, 8) };
             _log = new TextBox {
                 Location = new Point(0, 0), Size = new Size(W, 198),
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
@@ -897,7 +865,7 @@ namespace PowerDial
             _logBox.Controls.Add(_logButtons);
 
             LoadLogTail();
-            _root.Controls.Add(_logBox);
+            _root.Controls.Add(Place("diagnostics", _logBox));
 
             // ---------------------------------------------------------- run as admin
             // It used to sit under Restore on Power modes, which is nowhere near anything
@@ -906,9 +874,7 @@ namespace PowerDial
             // in the log immediately above this button. The instruction and the thing it
             // instructs you to press are now on the same page.
             //
-            // Tagged by TagSections as part of the Activity section, so it follows the log
-            // onto Diagnostics; it does not follow the log's collapse, because a button you
-            // are being told to press should not be hidden behind a chevron.
+            // Placed on Troubleshooting, directly under the log that asks for it.
             _elevated = PowerCfg.IsElevated();
             _adminBox = new Panel {
                 Width = W, Height = 78, BackColor = Theme.Ink,
@@ -950,7 +916,34 @@ namespace PowerDial
                        "One consequence worth knowing: once it is running elevated, a normal " +
                        "command prompt can no longer close it. Use its own window or the tray icon."
             });
-            _root.Controls.Add(_adminBox);
+            _root.Controls.Add(Place("diagnostics", _adminBox));
+
+            // ---------------------------------------------------------- export
+            // The recorded history, out of the app. It was a button on the care card on
+            // Battery health, which is a page about the battery rather than about your data.
+            _exportBox = new Panel {
+                Width = W, Height = 96, BackColor = Theme.Ink, Margin = new Padding(0, 20, 0, 0)
+            };
+            _exportBox.Controls.Add(new Label {
+                Text = "Export your data",
+                Location = new Point(2, 0), Size = new Size(240, 22),
+                Font = Theme.Section, ForeColor = Theme.Save, BackColor = Theme.Ink
+            });
+            _exportBox.Controls.Add(new Label {
+                Text = Machine.HasBattery
+                    ? "Every recorded battery reading as a CSV file, for a spreadsheet. Blank capacity fields were not measured."
+                    : "This PC has no battery, so there are no battery readings to export.",
+                Location = new Point(2, 24), Size = new Size(W - 24, 22),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+                Font = Theme.Small, ForeColor = Theme.Dim, BackColor = Theme.Ink
+            });
+            PillButton export = new PillButton {
+                Text = "Export CSV", Icon = ButtonIcon.Export, Location = new Point(0, 52), Width = 150, Height = 36,
+                BackColor = Theme.Ink, Enabled = Machine.HasBattery
+            };
+            export.Click += (s, e) => ExportBatteryCare();
+            _exportBox.Controls.Add(export);
+            _root.Controls.Add(Place("diagnostics", _exportBox));
 
             // ---------------------------------------------------------- start over
             // Last on the last page, which is where something irreversible belongs. It
@@ -997,7 +990,7 @@ namespace PowerDial
                        "The app restarts when it is done, captures a fresh restore point from the " +
                        "settings it just put back, and begins recording again from nothing."
             });
-            _root.Controls.Add(_resetBox);
+            _root.Controls.Add(Place("diagnostics", _resetBox));
 
             // Breathing room under the last card. It used to be tagged with whichever
             // section happened to be last in the column, so only that one page had a floor
@@ -1005,54 +998,37 @@ namespace PowerDial
             _bottomPad = new Panel {
                 Width = W, Height = 36, BackColor = Theme.Ink, Margin = new Padding(0)
             };
-            _root.Controls.Add(_bottomPad);
+            _root.Controls.Add(Place(EveryPage, _bottomPad));
 
             // built last: every section has to exist before the sidebar can show one
             BuildOverview();
             BuildPowerModes();
-            TagSections();
             BuildBatteryTools();
             BuildBatteryCare();
 
-            ac.Tag = "Battery history";
-            _sessionsCard.Tag = "Battery history";
-            _root.Controls.SetChildIndex(_sessionsCard, _root.Controls.GetChildIndex(ac));
-            if (_chargeLimit != null)
-                _root.Controls.SetChildIndex(_chargeLimit, _root.Controls.GetChildIndex(ac));
-            _cardHealth.Tag = "Battery health";
-            _comparisonFilter.Tag = _cardSaving.Tag = _cardModeCost.Tag = "Profiles";
-
-            foreach (ModeCard mc in _modeCards) mc.Tag = "Profiles";
-
-            // The cards go where the button row was, above Restore - a flow panel lays its
-            // children out in child order, and they were appended at the end of the column.
-            Control profHead;
-            if (_sections.TryGetValue("Profiles", out profHead) && profHead != null)
-            {
-                int at = _root.Controls.GetChildIndex(profHead) + 1;
-                for (int i = 0; i < _modeCards.Count; i++)
-                    _root.Controls.SetChildIndex(_modeCards[i], at + i);
-            }
+            // Within each page, summary first and detail after. The column is built in the
+            // order the code happens to run, across four files; this is the one place that
+            // says what order each page reads in.
+            List<Control> order = new List<Control>();
+            order.Add(_sessionsCard); order.Add(_levelsCard); order.Add(_rangeRow); order.Add(ac);
+            order.Add(_cardHealth); order.Add(_trendCard); order.Add(_routineCard);
+            order.Add(_comparisonFilter); order.Add(_cardVsOriginal); order.Add(_cardModeCost); order.Add(_cardSaving);
+            order.Add(_watchCard); order.Add(pc); order.Add(oc);
+            order.AddRange(_modeCards); order.Add(_automationCard); order.Add(_profileRow);
+            order.Add(fixHead); order.Add(_fixCard);
+            if (_chargeLimit != null) order.Add(_chargeLimit);
+            OrderColumn(order);
 
             // Four identical buttons said nothing about what any of them would do. The
             // cards replace them; the buttons stay built because RefreshModeCode lights
             // whichever one the machine matches, and nothing else needs changing for that.
             if (_profileRow != null) { _profileRow.Visible = false; _profileRow.Height = 0; }
 
-            // Each page now carries its own title, so the heading that used to introduce
-            // the section inside the column says the same thing twice. They stay in the
-            // tree because TagSections uses them as the section boundaries.
-            // Only the ones that now repeat the page title, or that said nothing to begin
-            // with. Advanced holds two distinct groups - what is worth changing, and the
-            // settings themselves - and without their headings it was one long stream of
-            // cards with nothing separating them.
-            string[] replaced = { "Profiles", "Analytics", "More" };
-            foreach (string name in replaced)
-            {
-                Control head;
-                if (_sections.TryGetValue(name, out head) && head != null)
-                { head.Visible = false; head.Height = 0; }
-            }
+            // Each page carries its own title, so the Profiles, Analytics and More headings
+            // that used to introduce sections inside the column are gone - they only said
+            // the page title again. Advanced keeps its two, because it holds two distinct
+            // groups - what is worth changing, and the settings themselves - and without
+            // them it was one long stream of cards with nothing separating them.
             BuildWattsStrip();
             BuildRail();
 
@@ -1065,60 +1041,29 @@ namespace PowerDial
         }
 
         /// <summary>
-        /// Label every control in the column with the section it belongs to.
+        /// Record which page a control in the column lives on, and hand it back so the call
+        /// wraps the Controls.Add that puts it there.
         ///
-        /// The column is one flat flow of cards - nothing groups a card with the heading
-        /// above it. Rather than change every construction site to say which section it is
-        /// in, this walks the column once after it is built: a heading starts a section, and
-        /// everything after it belongs to that section until the next one. Basic mode then
-        /// shows or hides whole sections by tag.
+        /// This is the one place a card says where it goes. It replaced a walk over the
+        /// column that gave each card the heading above it, plus a switch from heading to
+        /// page - so a card's page depended on where it happened to be built, an unknown
+        /// heading fell to Overview without a word, and cards moved after the walk needed
+        /// their tags patched by hand. A page key that does not exist throws here.
         /// </summary>
-        void TagSections()
+        T Place<T>(string page, T control) where T : Control
         {
-            string current = null;
-            foreach (Control c in _root.Controls)
-            {
-                foreach (KeyValuePair<string, Control> kv in _sections)
-                    if (kv.Value == c) { current = kv.Key; break; }
-                c.Tag = current;
-            }
-        }
+            if (page != EveryPage && Array.FindIndex(Pages, p => p.Key == page) < 0)
+                throw new ArgumentException("There is no page called \"" + page + "\".", nameof(page));
 
-        /// <summary>
-        /// Which sidebar section a heading belongs to.
-        ///
-        /// The column is still one flow of cards tagged by TagSections; this is the only
-        /// thing that decides which of them a section shows. Adding a section means adding
-        /// its heading here - a heading with no entry falls to Overview rather than
-        /// vanishing, because a card nobody can reach is worse than one in the wrong place.
-        /// </summary>
-        static string PageOf(string section)
-        {
-            switch (section)
-            {
-                case "Profiles":                return "modes";
-                case "Analytics":               return "apps";
-                case "Battery health":          return "health";
-                case "Battery history":
-                case "Battery settings":        return "charge";
-                case "What changes your watts": return "advanced";
-                case "More":                    return "diagnostics";
-
-                // WithInfo registers a section for every collapsible toggle as well as for
-                // the headings, so these three are section names too. Without them they hit
-                // the default and everything after each one landed on Overview - which is
-                // why Diagnostics came up empty with only its heading on it.
-                case "Basic settings":          return "advanced";
-                case "GPU watch":               return "diagnostics";
-                case "Activity":                return "diagnostics";
-
-                // The suggestion list is the detailed version of what the Overview card
-                // recommends. One recommendation up front, the full list with the rest of
-                // the settings it is talking about.
-                case "Make it last longer":     return "advanced";
-
-                default:                        return "overview";
-            }
+            // A control has one home. Assigning over an existing entry would let a second
+            // Place quietly move a card to another page, which is exactly the build-order
+            // accident this replaced - so a repeat is a bug, and says so on first launch.
+            string already;
+            if (_home.TryGetValue(control, out already))
+                throw new InvalidOperationException("A " + control.GetType().Name + " was placed twice, on \"" +
+                    already + "\" and \"" + page + "\" - a control lives on one page.");
+            _home.Add(control, page);
+            return control;
         }
 
         /// <summary>
@@ -1131,15 +1076,16 @@ namespace PowerDial
         /// </summary>
         void ShowPage(string key)
         {
+            // A page this PC does not offer - a battery page on a desktop, or a section
+            // remembered from another machine - opens Overview instead.
             int index = Array.FindIndex(Pages, page => page.Key == key);
-            if (index < 0) index = 0;
+            if (index < 0 || !Offered(index)) index = 0;
             key = Pages[index].Key;
             _page = key;
             if (_nav != null) _nav.Select(key);
 
             _pageTitle.Title = Pages[index].Label;
-            _pageTitle.Subtitle = key == "charge" && _chargeLimit != null
-                ? "Charge limits, battery history, alerts and automation." : Pages[index].Subtitle;
+            _pageTitle.Subtitle = key == "advanced" ? SettingsSubtitle() : Pages[index].Subtitle;
             _pageTitle.AccessibleName = _pageTitle.Title;
             _pageTitle.Fit();
             _pageTitle.Invalidate();
@@ -1148,14 +1094,19 @@ namespace PowerDial
             {
                 if (c == null) continue;
 
-                // The title names whichever page is open, so it is the one thing in the
-                // column that is never hidden.
-                if (c == _pageTitle || c == _bottomPad) { c.Visible = true; continue; }
+                // A control with no page is a bug, and it is reported rather than shown on
+                // whichever page happens to be the default. BuildUi ends by calling this, so
+                // a card added without Place fails on the first launch.
+                string home;
+                if (!_home.TryGetValue(c, out home))
+                    throw new InvalidOperationException("A " + c.GetType().Name +
+                        " is in the column without a page - add it through Place.");
 
-                // The Overview cards are inserted above the first heading, so TagSections
-                // leaves them untagged - and untagged falls to Overview, which is where
-                // they belong.
-                bool on = PageOf(c.Tag as string) == key;
+                // The title names whichever page is open, and the floor sits under the last
+                // card of every page, so neither is ever hidden.
+                if (home == EveryPage) { c.Visible = true; continue; }
+
+                bool on = home == key;
                 if (c.Height == 0) on = false;
 
                 // Already running as admin? Then the offer is not merely redundant, it is
@@ -1164,13 +1115,13 @@ namespace PowerDial
                 // next page change by setting Visible from the tag alone.
                 if (c == _adminBox) on = on && !_elevated;
 
-                // The collapsible bodies follow their own toggle. Opening a section must
-                // not fling them open: doing that left the chevron reading "collapsed" over
-                // an expanded section, and dumped the settings, the GPU watch and the log
-                // on someone who had never asked for them.
+                // The one collapsible body left follows its own toggle. Opening the page
+                // must not fling it open: doing that left the chevron reading "collapsed"
+                // over an expanded section.
                 else if (c == _basicBox) on = on && _basicToggle.Expanded;
-                else if (c == _watchBox) on = on && _watchToggle.Expanded;
-                else if (c == _logBox) on = on && _logToggle.Expanded;
+
+                // Alerts are about the battery. A desktop has none to watch.
+                else if (c == _alertsCard) on = on && Machine.HasBattery;
 
                 c.Visible = on;
             }
@@ -1196,17 +1147,35 @@ namespace PowerDial
             _root.Size = new Size(Math.Max(80, ClientSize.Width - Rail),
                                   Math.Max(80, ClientSize.Height - _chrome.Height));
 
-            // RefreshBasic is what fills the original-settings card as well as the two
-            // Insights cards - one pass over the history serves all three - so Overview
-            // needs it too. It is a page switch, not the poll, so the file read is cheap
-            // enough to do here.
-            if (key == "overview") { RefreshOverview(); RefreshBasic(); }
-            else if (key == "modes") { RefreshModes(); RefreshBasic(); }
+            // RefreshBasic fills the three Results cards and the result line on Overview -
+            // one pass over the history serves all four. It is a page switch, not the poll,
+            // so the file read is cheap enough to do here.
+            if (key == "overview") { RefreshBasic(); RefreshOverview(); }
+            else if (key == "results") RefreshBasic();
+            else if (key == "modes") { RefreshModes(); RefreshBatteryTools(); }
             else if (key == "apps") { RefreshProcesses(); RefreshOffenders(); }
-            else if (key == "charge") { RefreshHistory(true); RefreshSessions(); RefreshBatteryTools(); }
+            else if (key == "charge") { RefreshHistory(true); RefreshSessions(); RefreshBatteryCare(); }
             else if (key == "health") RefreshAnalytics();
+            else if (key == "advanced") RefreshBatteryTools();
             Relayout();
             _root.AutoScrollPosition = Point.Empty;
+        }
+
+        /// <summary>
+        /// What Settings holds on this PC. The charge limit exists only on HP OMEN firmware
+        /// and alerts only with a battery, so a fixed subtitle promised cards most machines
+        /// never show.
+        /// </summary>
+        string SettingsSubtitle()
+        {
+            List<string> parts = new List<string>();
+            parts.Add("Suggested fixes");
+            if (_chargeLimit != null) parts.Add("the charge limit");
+            parts.Add("Windows power settings");
+            if (Machine.HasBattery) parts.Add("battery alerts");
+            string last = parts[parts.Count - 1];
+            parts.RemoveAt(parts.Count - 1);
+            return string.Join(", ", parts) + " and " + last + ".";
         }
 
         void SetPage(string key)
@@ -1257,7 +1226,18 @@ namespace PowerDial
                 Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left
             };
 
-            foreach (var page in Pages) _nav.Add(page.Key, page.Label);
+            // Group labels go in where the group changes. Overview and Troubleshooting have
+            // none, so they read as the top and the foot of the list rather than as a third
+            // and fourth group of one.
+            string group = "";
+            for (int i = 0; i < Pages.Length; i++)
+            {
+                if (!Offered(i)) continue;
+                if (Pages[i].Group.Length > 0 && Pages[i].Group != group) _nav.AddGroup(Pages[i].Group);
+                group = Pages[i].Group;
+                _nav.Add(Pages[i].Key, Pages[i].Label);
+                _offered.Add(Pages[i].Key);
+            }
             _nav.SelectionChanged += (s, e) => SetPage(_nav.Selected);
 
             _status = new StatusBlock {
@@ -1282,10 +1262,13 @@ namespace PowerDial
             Controls.Add(_nav);
             _nav.BringToFront();
             _compactNav = new Picker { AccessibleName = "Page", Visible = false };
-            foreach (var page in Pages) _compactNav.Items.Add(page.Label);
+            // The same pages as the sidebar, in the same order, so a narrow window loses
+            // nothing but the group labels.
+            foreach (string key in _offered)
+                _compactNav.Items.Add(Pages[Array.FindIndex(Pages, page => page.Key == key)].Label);
             _compactNav.SelectedIndex = 0;
             _compactNav.SelectedIndexChanged += (s, e) => {
-                if (_compactNav.SelectedIndex >= 0) SetPage(Pages[_compactNav.SelectedIndex].Key);
+                if (_compactNav.SelectedIndex >= 0) SetPage(_offered[_compactNav.SelectedIndex]);
             };
             Controls.Add(_compactNav);
         }
@@ -1307,24 +1290,29 @@ namespace PowerDial
                 _comparisonFilter.Toggle.Selected = _similarSessions;
                 RefreshBasic();
             };
-            _root.Controls.Add(_comparisonFilter);
+            _root.Controls.Add(Place("results", _comparisonFilter));
 
-            _cardSaving = new SavingCard { Width = W, Margin = new Padding(0, 0, 0, 10) };
-            _cardSaving.Undo.Click += (s, e) => RestoreBaseline(_cardSaving.Undo);
-            _root.Controls.Add(_cardSaving);
+            // Moved from Overview: the comparison with your original settings is the
+            // headline of Results, and Overview now says it in one line.
+            _cardVsOriginal = new OriginalCompareCard { Width = W, Margin = new Padding(0, 0, 0, 10) };
+            _cardVsOriginal.SeeAll.Click += (s, e) => SetPage("modes");
+            _root.Controls.Add(Place("results", _cardVsOriginal));
 
             _cardModeCost = new ModeCostCard { Width = W, Margin = new Padding(0, 0, 0, 10) };
-            _root.Controls.Add(_cardModeCost);
+            _root.Controls.Add(Place("results", _cardModeCost));
+
+            _cardSaving = new SavingCard { Width = W, Margin = new Padding(0, 0, 0, 10) };
+            _root.Controls.Add(Place("results", _cardSaving));
             _sessionsCard = new SessionSummaryCard { Width = W, Margin = new Padding(0, 0, 0, 10) };
-            _root.Controls.Add(_sessionsCard);
+            _root.Controls.Add(Place("charge", _sessionsCard));
         }
 
         /// <summary>
         /// Overview, as designed: the battery stated once, the one thing worth doing, the
         /// mode in effect and what is keeping the processor busy.
         ///
-        /// These four go in above every heading, so TagSections leaves them untagged and
-        /// they fall to Overview. Each is a painted card that names itself to a screen
+        /// These four go in above every heading, at the top of the column. Each is a
+        /// painted card that names itself to a screen
         /// reader through its own Describe(), because a painted card is otherwise silent.
         /// </summary>
         void BuildOverview()
@@ -1333,22 +1321,17 @@ namespace PowerDial
             _cardStatus = new StatusCard { Width = W, Margin = new Padding(0, 0, 0, 12) };
             _cardAdvice = new AdviceCard { Width = W, Margin = new Padding(0, 0, 0, 12) };
 
-            _cardMode = new ModeSummaryCard { Location = new Point(0, 0), Width = W / 2 };
-            _cardApps = new TopAppsCard { Location = new Point(0, 0), Width = W / 2 };
-            _overviewPair = new Panel {
-                Width = W, Height = 168, BackColor = Theme.Ink, Margin = new Padding(0, 0, 0, 12)
-            };
-            _overviewPair.Controls.Add(_cardMode);
-            _overviewPair.Controls.Add(_cardApps);
-
-            // Under the advice, above the pair: "what should I do" first, then "has any of
-            // this been worth it", then the detail.
-            _cardVsOriginal = new OriginalCompareCard { Width = W, Margin = new Padding(0, 0, 0, 12) };
-            // Power modes, not Insights. The button says "modes", and Power modes is where
-            // every mode is listed - each card now carrying what it measured here, which is
-            // what you came to this card wanting more of. Insights answers a different
-            // question, and the apps card next to this one already goes there.
-            _cardVsOriginal.SeeAll.Click += (s, e) => SetPage("modes");
+            // One line for each page that owns something worth knowing at a glance. Each
+            // button opens the page that says it in full; none of them changes anything.
+            _cardSummary = new OverviewSummaryCard { Width = W, Margin = new Padding(0, 0, 0, 12) };
+            _sumMode = _cardSummary.Add("Power mode", "Power modes");
+            _sumLimit = _cardSummary.Add("Charge limit", "Settings");
+            _sumResult = _cardSummary.Add("Results", "Results");
+            _sumApps = _cardSummary.Add("Apps", "Apps");
+            _sumMode.Go.Click += (s, e) => SetPage("modes");
+            _sumLimit.Go.Click += (s, e) => SetPage("advanced");
+            _sumResult.Go.Click += (s, e) => SetPage("results");
+            _sumApps.Go.Click += (s, e) => SetPage("apps");
 
             _cardAdvice.Act.Click += (s, e) => OverviewAct();
 
@@ -1356,34 +1339,11 @@ namespace PowerDial
             // counts, one card each, with what is wrong and a button that fixes just
             // that one. No scroll needed: it is the first thing on the page.
             _cardAdvice.Detail.Click += (s, e) => SetPage("advanced");
-            _cardAdvice.Recheck.Click += (s, e) => RunBusy(_cardAdvice.Recheck, delegate {
-                LoadValues(); RefreshWatch(); RefreshFixes(); }, true);
-            _cardMode.Change.Click += (s, e) => SetPage("modes");
-            _cardApps.ManageApps.Click += (s, e) => ManageBackgroundApps();
-            // Diagnostics has the GPU watch and the log; neither is a list of apps. The
-            // full ranking is "Running now" on Insights, so that is where See all goes -
-            // and it arrives sorted the way the card was, by processor time.
-            _cardApps.SeeAll.Click += (s, e) => {
-                // The card ranks every app by processor time, so the table has to arrive
-                // ranked the same way and unfiltered - "Running now" defaults to background
-                // processes only, which would have dropped the very apps you just clicked
-                // through from.
-                _sortCpu = true;
-                _bgOnly = false;
-                RefreshProcesses();
-                SetPage("apps");
-            };
 
-            _root.Controls.Add(_pageTitle);
-            _root.Controls.Add(_cardStatus);
-            _root.Controls.Add(_cardAdvice);
-            _root.Controls.Add(_cardVsOriginal);
-            _root.Controls.Add(_overviewPair);
-            _root.Controls.SetChildIndex(_pageTitle, 0);
-            _root.Controls.SetChildIndex(_cardStatus, 1);
-            _root.Controls.SetChildIndex(_cardAdvice, 2);
-            _root.Controls.SetChildIndex(_cardVsOriginal, 3);
-            _root.Controls.SetChildIndex(_overviewPair, 4);
+            _root.Controls.Add(Place(EveryPage, _pageTitle));
+            _root.Controls.Add(Place("overview", _cardStatus));
+            _root.Controls.Add(Place("overview", _cardAdvice));
+            _root.Controls.Add(Place("overview", _cardSummary));
         }
 
         /// <summary>
@@ -1433,7 +1393,7 @@ namespace PowerDial
                 }
 
                 _modeCards.Add(card);
-                _root.Controls.Add(card);
+                _root.Controls.Add(Place("modes", card));
             }
         }
 
@@ -1510,15 +1470,10 @@ namespace PowerDial
         {
             if (_modeCards.Count == 0) return;
 
-            List<HistPoint> all = History.All();
+            // Which one is in use, and nothing else: what each has measured is on Results,
+            // so this no longer reads the history at all.
             foreach (ModeCard card in _modeCards)
             {
-                List<HistPoint> mine = new List<HistPoint>();
-                foreach (HistPoint h in all) if (h.M == card.Code) mine.Add(h);
-
-                RuntimeAverage r = RuntimeAverage.From(mine);
-                card.Minutes = r.Minutes;
-                card.Watts = (r.Known && r.Minutes >= 5) ? (double?)r.Watts : null;
                 card.Current = card.Code == _modeCode;
                 card.Describe();
                 card.Invalidate();
@@ -1651,42 +1606,153 @@ namespace PowerDial
                 _cardAdvice.Reflow(mg);
             _cardAdvice.Invalidate();
 
+            RefreshSummary();
+        }
+
+        /// <summary>
+        /// The Overview summary: a sentence for each page that owns something worth knowing
+        /// at a glance. Every figure is one another card already worked out - the mode from
+        /// the machine read-back, the result from RefreshBasic's pass over the history, the
+        /// apps from the same measuring window the Apps page uses - so nothing here reads a
+        /// file, and it is cheap enough for the 15-second poll.
+        /// </summary>
+        void RefreshSummary()
+        {
+            if (_cardSummary == null) return;
+
+            // ---- the mode. Power modes is a battery page, so a desktop has no line for it.
             Preset pr = Presets.ByCode(_modeCode);
-            _cardMode.Known = pr != null;
-            _cardMode.Mode = pr == null ? "" : (pr.Friendly ?? pr.Name);
+            _sumMode.Shown = Machine.HasBattery;
+            _sumMode.Text = pr != null
+                ? (pr.Friendly ?? pr.Name) + " is in use."
+                : "Custom settings - they match none of the modes, so something changed them in Windows or another app.";
 
-            // What this mode has actually cost, from the last pass over the history
-            // rather than a fresh one. This method now runs on every 15-second poll, and
-            // re-reading two months of JSON four times a minute to redraw a figure that
-            // changes once a minute is not a trade worth making. RefreshBasic works the
-            // same numbers out for the comparison card and leaves them here.
-            _cardMode.Watts = _modeCardWatts;
-            _cardMode.Minutes = _modeCardMinutes;
-            _cardMode.Blurb = pr == null
-                ? "These settings do not match any mode. Something changed them in Windows or another app."
-                : pr.Blurb;
-            _cardMode.Describe();
-
-            // The blurb just changed, so the card may need a different height for it.
-            FitOverviewPair();
-            _cardMode.Invalidate();
-
-            _cardApps.Rows.Clear();
-            List<KeyValuePair<string, double>> busiest = WindowTop(4);
-            foreach (KeyValuePair<string, double> kv in busiest)
+            // ---- the charge limit, only where the firmware has one. Not being held is
+            // the thing to say loudest: since the app stopped asking for administrator
+            // rights at every launch, an enabled limit is not enforced until someone
+            // presses Run as administrator on Settings.
+            Config c = Config.Current;
+            _sumLimit.Shown = _chargeLimit != null;
+            _sumLimit.Warn = false;
+            if (_chargeLimit != null)
             {
-                TopAppsCard.Row r = new TopAppsCard.Row();
-                r.Name = kv.Key;
-                r.Seconds = kv.Value;
-                r.Background = IsBackground(kv.Key);
-                _cardApps.Rows.Add(r);
+                if (!_elevated && OmenChargeControl.NeedsControl(c))
+                {
+                    _sumLimit.Text = c.OmenChargeLimitEnabled
+                        ? "On, but not being held: it needs administrator rights. Open Settings and press Run as administrator."
+                        : "Charging is still paused from an earlier session. Open Settings and press Run as administrator to release it.";
+                    _sumLimit.Warn = true;
+                }
+                else if (!c.OmenChargeLimitEnabled) _sumLimit.Text = "Off. The battery charges to 100%.";
+                else
+                {
+                    _sumLimit.Text = "Holding " + c.PauseChargePercent + "%." +
+                                     (_chargeLimitStatus.Length > 0 ? " " + _chargeLimitStatus : "");
+                    _sumLimit.Warn = _chargeLimitIssue;
+                }
             }
-            _cardApps.WindowSeconds = _bat.WindowSeconds;
-            _cardApps.Empty = _bat.OnAc
-                ? "App timing resumes on battery."
-                : "Collecting a " + _bat.WindowSeconds + " s sample…";
-            _cardApps.Describe();
-            _cardApps.Invalidate();
+
+            // ---- what the changes have been worth, from every recorded minute.
+            _sumResult.Shown = Machine.HasBattery;
+            _sumResult.Text = _resultLine.Length > 0 ? _resultLine : "Not measured yet.";
+
+            // ---- apps. What holds the graphics chip awake outranks anything on the CPU,
+            // so it is said first when there is something. Processor time, never watts per
+            // app - the battery counter cannot split a draw between processes.
+            int flagged = 0;
+            if (_findings != null) foreach (Finding f in _findings) if (!f.Ok) flagged++;
+            List<KeyValuePair<string, double>> busiest = WindowTop(1);
+            string top = busiest.Count == 0
+                ? (_bat.OnAc ? "App timing resumes on battery." : "Collecting a " + _bat.WindowSeconds + " s sample.")
+                : "Busiest: " + busiest[0].Key + (IsBackground(busiest[0].Key) ? " (background)" : "") + ", " +
+                  busiest[0].Value.ToString("0.0") + " s of processor time in the last " + _bat.WindowSeconds + " s.";
+            _sumApps.Warn = flagged > 0;
+            _sumApps.Text = flagged > 0
+                ? flagged + (flagged == 1 ? " app can" : " apps can") + " hold the graphics chip awake. " + top
+                : top;
+
+            _cardSummary.Fit();
+        }
+
+        /// <summary>
+        /// The result in one sentence, for Overview: the mode in effect against the original
+        /// settings, over everything recorded. Deliberately unfiltered - the similar-sessions
+        /// filter is a choice made on Results, and a summary that quietly changed with it
+        /// would say two different things about the same machine.
+        /// </summary>
+        string ResultSentence(List<HistPoint> all)
+        {
+            if (_modeCode == Presets.OriginalCode)
+                return "You are on your original settings, so there is nothing to compare yet.";
+            string name = NameOfMode(_modeCode);
+            if (name == null) return "Your settings match none of the modes, so there is nothing to compare.";
+
+            OriginalCompareCard.Side was = new OriginalCompareCard.Side();
+            OriginalCompareCard.Side now = new OriginalCompareCard.Side();
+            Fill(was, all, Presets.OriginalCode);
+            Fill(now, all, _modeCode);
+            if (!was.Known) return "Not measured on your original settings yet, so there is nothing to compare " + name + " with.";
+            if (!now.Known) return "Still measuring " + name + ". It needs five minutes on battery.";
+
+            if (was.Hours.HasValue && now.Hours.HasValue)
+            {
+                double delta = now.Hours.Value - was.Hours.Value;
+                if (Math.Abs(delta) < 0.05) return name + " lasts about as long as your original settings.";
+                return name + ": " + OriginalCompareCard.Hm(Math.Abs(delta)) + (delta > 0 ? " more" : " less") +
+                       " per charge than your original settings, estimated from all recorded use.";
+            }
+            double dw = was.Watts - now.Watts;
+            if (Math.Abs(dw) < 0.15) return name + " draws about the same as your original settings.";
+            return name + " draws " + Math.Abs(dw).ToString("0.0") + " W " + (dw > 0 ? "less" : "more") +
+                   " than your original settings, across all recorded use.";
+        }
+
+        /// <summary>
+        /// Put the column in reading order: the page title first, then each page's controls
+        /// in sidebar order, then the floor. Within a page, controls keep the order they
+        /// were added in, except those named in <paramref name="sequence"/>, which take the
+        /// place of the first of them and follow it in the order given.
+        /// </summary>
+        void OrderColumn(List<Control> sequence)
+        {
+            List<Control> all = new List<Control>();
+            foreach (Control c in _root.Controls) all.Add(c);
+
+            Dictionary<Control, int> rank = new Dictionary<Control, int>();
+            for (int i = 0; i < all.Count; i++) rank[all[i]] = i;
+
+            // Each sequence member borrows the rank of the earliest member on its page, plus
+            // its place in the sequence - so the run lands where its first card was.
+            Dictionary<string, int> runStart = new Dictionary<string, int>();
+            foreach (Control c in sequence)
+            {
+                string page = _home[c];
+                int r = rank[c];
+                int had;
+                if (!runStart.TryGetValue(page, out had) || r < had) runStart[page] = r;
+            }
+            Dictionary<Control, double> key = new Dictionary<Control, double>();
+            foreach (Control c in all) key[c] = rank[c];
+            for (int i = 0; i < sequence.Count; i++)
+                key[sequence[i]] = runStart[_home[sequence[i]]] + (i + 1) / (double)(sequence.Count + 1);
+
+            all.Sort(delegate (Control a, Control b) {
+                int pa = PageRank(a), pb = PageRank(b);
+                if (pa != pb) return pa.CompareTo(pb);
+                return key[a].CompareTo(key[b]);
+            });
+
+            _root.SuspendLayout();
+            for (int i = 0; i < all.Count; i++) _root.Controls.SetChildIndex(all[i], i);
+            _root.ResumeLayout(true);
+        }
+
+        /// <summary>The title before every page, the floor after them all.</summary>
+        int PageRank(Control c)
+        {
+            if (c == _pageTitle) return -1;
+            if (c == _bottomPad) return Pages.Length;
+            return Array.FindIndex(Pages, page => page.Key == _home[c]);
         }
 
         /// <summary>
@@ -1719,34 +1785,6 @@ namespace PowerDial
                 px += bw + 8;
             }
             return outp;
-        }
-
-        /// <summary>
-        /// Size the Power mode card to its blurb, then bring the apps card level with it.
-        ///
-        /// The mode card is the narrower half and its text is whatever the mode's
-        /// description happens to be, so its height is content, not a constant. Run after
-        /// the widths are final - how many lines the blurb wraps to depends on the width -
-        /// and again whenever the blurb changes.
-        /// </summary>
-        void FitOverviewPair()
-        {
-            if (_cardMode == null || _cardApps == null || _overviewPair == null) return;
-
-            int measuredHeight;
-            using (Bitmap bmp = new Bitmap(1, 1))
-            using (Graphics g = Graphics.FromImage(bmp))
-            {
-                Theme.Quality(g);
-                measuredHeight = _cardMode.MeasureHeight(g);
-            }
-
-            // Two cards side by side at different heights read as one of them having
-            // failed to finish, so the apps card takes whichever is taller.
-            int h = Math.Max(264, measuredHeight);
-            _cardMode.Height = h;
-            _cardApps.Height = h;
-            _overviewPair.Height = h;
         }
 
         /// <summary>
@@ -1963,6 +2001,7 @@ namespace PowerDial
             }
 
             List<HistPoint> hist = History.All();
+            _resultLine = ResultSentence(hist);
             Comparison.Result comparison = Comparison.Select(hist, _similarSessions, _modeCode,
                                                                Config.Current.OptimisedAtUnix);
             hist = comparison.Points;
@@ -2045,10 +2084,6 @@ namespace PowerDial
             nowSide.Name = nowName ?? "Your settings now";
             Fill(nowSide, hist, _modeCode);
 
-            // The Overview mode card wants exactly this, and the pass has already been
-            // made - so it is handed over rather than measured twice.
-            _modeCardWatts = nowSide.Known ? (double?)nowSide.Watts : null;
-            _modeCardMinutes = nowSide.Minutes;
 
             _cardVsOriginal.Verdict = "";
             _cardVsOriginal.VerdictColor = Theme.Text;
@@ -2064,12 +2099,12 @@ namespace PowerDial
 
                 _cardVsOriginal.Verdict = "You are on your original settings";
                 _cardVsOriginal.VerdictColor = Theme.Dim;
-                _cardVsOriginal.Note = "Pick a mode on Power modes to compare observed averages.";
+                _cardVsOriginal.Note = "Pick a mode on Power modes, use it on battery, and this compares the two.";
             }
             else if (!baseSide.Known)
             {
                 _cardVsOriginal.Note = _similarSessions
-                    ? "Not enough matching sessions under your original settings. Turn off the filter in Power modes to see all usage."
+                    ? "Not enough matching sessions under your original settings. Turn off the filter above to see all usage."
                     : Presets.Original == null
                     ? "No restore point was captured on this PC, so there is nothing to compare with."
                     : "Nothing recorded on your original settings yet. Power modes has an Original " +
@@ -2079,7 +2114,7 @@ namespace PowerDial
             else if (!nowSide.Known)
             {
                 _cardVsOriginal.Note = _similarSessions
-                    ? "Not enough matching sessions in this mode. Record a consistent workload on battery, or turn off the filter in Power modes."
+                    ? "Not enough matching sessions in this mode. Record a consistent workload on battery, or turn off the filter above."
                     : "Measuring this mode. It needs a few minutes on battery.";
             }
             else if (baseSide.Hours.HasValue && nowSide.Hours.HasValue)
@@ -2114,8 +2149,8 @@ namespace PowerDial
             }
 
             _cardVsOriginal.Note += _similarSessions
-                ? " Similar CPU sessions selected in Power modes; GPU/display use may differ."
-                : " All usage; workloads may differ. Filter similar sessions in Power modes.";
+                ? " Similar CPU sessions only; GPU and display use may differ."
+                : " All usage; workloads may differ. The filter above narrows it to similar sessions.";
             _cardVsOriginal.Fit();
             _cardVsOriginal.Invalidate();
         }
@@ -2426,14 +2461,20 @@ namespace PowerDial
                     _status.Location = new Point(0, Math.Max(200, _nav.Height - _status.Height));
                 if (_background != null && _status != null)
                     _background.Location = new Point(12, _status.Top - _background.Height - 12);
+
+                // Eight pages and two group labels fill the rail on a short window. The
+                // foot steps aside rather than painting over the last entries: closing the
+                // window does what the button does, and Overview says what the block says.
+                if (_background != null) _background.Visible = _background.Top >= _nav.ItemsBottom + 8;
+                if (_status != null) _status.Visible = _status.Top >= _nav.ItemsBottom + 8;
             }
 
             if (_compactNav != null)
             {
                 _compactNav.Visible = compact;
                 _compactNav.SetBounds(14, 10, Math.Max(100, ClientSize.Width - 28), 34);
-                int selected = Array.FindIndex(Pages, page => page.Key == _page);
-                if (_compactNav.SelectedIndex != selected) _compactNav.SelectedIndex = selected;
+                int selected = _offered.IndexOf(_page);
+                if (selected >= 0 && _compactNav.SelectedIndex != selected) _compactNav.SelectedIndex = selected;
                 _compactNav.BringToFront();
             }
             _chrome.Location = new Point(rail, top);
@@ -2449,29 +2490,8 @@ namespace PowerDial
             _wattsStrip.Width = w;
             _readout.Left = Chrome + extra / 2;
             if (_pageTitle != null) { _pageTitle.Width = w; _pageTitle.Fit(); }
-            if (_cardVsOriginal != null) _cardVsOriginal.Width = w;
-            if (_cardSaving != null) _cardSaving.Width = w;
-            if (_cardModeCost != null) _cardModeCost.Width = w;
-            if (_pageTitle != null) _pageTitle.Width = w;
             foreach (ModeCard mc in _modeCards) mc.Width = w;
             ReflowModeCards();
-            if (_cardStatus != null) _cardStatus.Width = w;
-            if (_cardAdvice != null) _cardAdvice.Width = w;
-
-            // Mode and apps share one row, so they are sized against each other rather
-            // than stretched: the apps list carries four names and four figures and needs
-            // the greater share of it.
-            if (_overviewPair != null)
-            {
-                _overviewPair.Width = w;
-                int gap = 14;
-                int modeW = (int)Math.Round((w - gap) * 0.42);
-                _cardMode.Location = new Point(0, 0);
-                _cardMode.Width = modeW;
-                _cardApps.Location = new Point(modeW + gap, 0);
-                _cardApps.Width = Math.Max(160, w - modeW - gap);
-                FitOverviewPair();
-            }
             _wattsStrip.Left = _readout.Left;
 
             foreach (Control c in _root.Controls)
@@ -2481,7 +2501,7 @@ namespace PowerDial
                 // across the whole column made it look like the primary action
                 if (c is PillButton) continue;
                 // the AutoSize collapsible boxes size themselves from their children
-                if (c == _basicBox || c == _watchBox)
+                if (c == _basicBox)
                 { foreach (Control k in c.Controls) k.Width = w; continue; }
                 c.Width = w;
             }
@@ -2515,7 +2535,6 @@ namespace PowerDial
             Panel host = new Panel {
                 Width = W, Height = 46, BackColor = Theme.Ink, Margin = new Padding(2, 20, 0, 4)
             };
-            _sections[text] = host;
 
             float tw;
             using (Graphics g = CreateGraphics()) tw = Theme.TextW(g, text, Theme.Head);
@@ -2564,12 +2583,11 @@ namespace PowerDial
         }
 
         /// <summary>Wraps a collapsible header so it can carry an info icon too.</summary>
-        Panel WithInfo(SectionToggle t, string heading, string info)
+        static Panel WithInfo(SectionToggle t, string heading, string info)
         {
             Panel host = new Panel {
                 Width = W, Height = t.Height, BackColor = Theme.Ink, Margin = t.Margin
             };
-            _sections[heading] = host;
             t.Location = new Point(0, 0);
             t.Width = W - 28;
             t.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
@@ -2758,7 +2776,8 @@ namespace PowerDial
             RefreshOverview();
             RefreshBasic();
             if (_page == "modes") RefreshModes();
-            if (_page == "charge") { RefreshSessions(); RefreshBatteryTools(); }
+            if (_page == "charge") RefreshSessions();
+            RefreshBatteryTools();
             UpdateCountdownTimer();
             if (!_fixesSeeded) { _fixesSeeded = true; RefreshFixes(); }
         }
@@ -2839,7 +2858,7 @@ namespace PowerDial
 
             _tray = new NotifyIcon { Icon = Icon, Visible = true, Text = "PowerDial", ContextMenuStrip = menu };
             _tray.DoubleClick += (s, e) => ShowFromTray();
-            _tray.BalloonTipClicked += (s, e) => { ShowFromTray(); SetPage("charge"); _root.ScrollControlIntoView(_toolsCard); };
+            _tray.BalloonTipClicked += (s, e) => { ShowFromTray(); SetPage("advanced"); _root.ScrollControlIntoView(_alertsCard); };
         }
 
         /// <summary>Actually exit, rather than hide. The tray menu and nothing else.</summary>
@@ -2936,7 +2955,8 @@ namespace PowerDial
 
         void RefreshProcesses()
         {
-            _procLabel.Text = _sortCpu ? "Most CPU-active apps" : "Apps using the most memory";
+            // The sort is the segmented control beside it; the title says what the list is.
+            _procLabel.Text = "Running now";
             _btnMem.Selected = !_sortCpu; _btnMem.Invalidate();
             _btnCpu.Selected = _sortCpu; _btnCpu.Invalidate();
             _btnBg.Selected = _bgOnly; _btnBg.Invalidate();
@@ -3122,7 +3142,6 @@ namespace PowerDial
             if (problems != null)
             {
                 foreach (string line in problems) Log(line);
-                ShowLog();
             }
 
             // Recording and alert baselines continue in the tray. Expensive history
@@ -3131,10 +3150,9 @@ namespace PowerDial
             {
                 if (draining) _chartWatts.Push(p.W);
                 RefreshHistory(false);
+                if (_page == "overview" || _page == "results") RefreshBasic();
                 if (_page == "overview") RefreshOverview();
-                if (_page == "overview" || _page == "modes") RefreshBasic();
-                if (_page == "charge") RefreshSessions();
-                if (_page == "modes") RefreshModes();
+                if (_page == "charge") { RefreshSessions(); RefreshBatteryCare(); }
                 if (_page == "health") RefreshBatteryCare();
             }
         }
@@ -3452,19 +3470,27 @@ namespace PowerDial
 
                 _watchList.Height = Math.Max(22, y);
                 _watchButtons.Top = _watchList.Bottom + 8;
-                _watchCard.Height = _watchButtons.Bottom + 12;
             }
 
             int flagged = 0;
             foreach (Finding fi in f) if (!fi.Ok) flagged++;
             double? total = GpuWatch.TotalCost(f);
 
+            // On a desktop or a single-GPU laptop there is no graphics chip to put to
+            // sleep, so the card is its title and that one sentence - not a list of
+            // informational lines and two buttons about a problem this PC cannot have.
+            bool nothingToWatch = flagged == 0 &&
+                (Machine.Discrete == null || !Machine.Hybrid || !Machine.IsPortable);
+            _watchList.Visible = !nothingToWatch;
+            _watchButtons.Visible = !nothingToWatch;
+            _watchCard.Height = nothingToWatch ? _watchSummary.Bottom + 14 : _watchButtons.Bottom + 12;
+
             if (flagged == 0)
             {
                 GpuInfo d = Machine.Discrete;
-                _watchSummary.Text = d == null || !Machine.Hybrid || !Machine.IsPortable
-                    ? "No switchable GPU on this PC - nothing to keep asleep"
-                    : "Nothing is holding the discrete GPU awake";
+                _watchSummary.Text = nothingToWatch
+                    ? "No switchable graphics chip on this PC - nothing to keep asleep"
+                    : "Nothing is holding the discrete graphics chip awake";
                 _watchSummary.ForeColor = d == null ? Theme.Dim : Theme.Save;
             }
             else if (total.HasValue && total.Value > 0)
@@ -3759,7 +3785,7 @@ namespace PowerDial
             if (s.Kind == FixKind.Advisory)
             {
                 string aerr = Advisor.Apply(s);
-                if (aerr != null) { Log("Could not open Windows settings: " + aerr); ShowLog(); }
+                if (aerr != null) { Log("Could not open Windows settings: " + aerr); }
                 else Log("Opened Windows settings for: " + s.Title);
                 return;     // nothing changed here, so nothing to re-read
             }
@@ -3768,7 +3794,7 @@ namespace PowerDial
             {
                 PauseAutomation("Manual setting change");
                 string err = Advisor.Apply(s);
-                if (err != null) { Log(s.Title + " - failed: " + err); ShowLog(); }
+                if (err != null) { Log(s.Title + " - failed: " + err); }
                 else Log(s.Title + " - done (" + s.NowText + " to " + s.ThenText + ")");
 
                 ResetDrawWindow();
@@ -3828,7 +3854,6 @@ namespace PowerDial
                 else { Log("   " + s.Title + " -> " + s.ThenText); ok++; }
             }
             Log("Applied " + ok + " suggestion(s)" + (fail > 0 ? ", " + fail + " failed" : "") + ".");
-            if (fail > 0) ShowLog();
 
             // Whether this still matches a whole profile is for RefreshModeCode to say, once
             // LoadValues below has it read the machine back - not for this method to assume.
@@ -3848,7 +3873,6 @@ namespace PowerDial
             if (err != null)
             {
                 Log("Could not change " + row.Knob.Label + " " + side + ": " + err);
-                ShowLog();
             }
             else
             {
@@ -3908,7 +3932,6 @@ namespace PowerDial
                 else { Log("   " + k.Label + " did not stick"); fail++; }
             }
             Log(label + ": " + ok + " changed" + (fail > 0 ? ", " + fail + " failed" : "") + ".");
-            if (fail > 0) ShowLog();
 
             // Selected is set by RefreshModeCode below (via LoadValues), from what the
             // machine reads back - not assumed here just because this is the profile that
@@ -3969,7 +3992,6 @@ namespace PowerDial
             ResetDrawWindow();
             LoadValues(); RefreshWatch(); RefreshFixes();
             EndBusy();
-            ShowLog();
         }
 
         void RelaunchElevated()
@@ -3980,7 +4002,7 @@ namespace PowerDial
                 if (_tray != null) _tray.Visible = false;
                 Application.Exit();
             }
-            catch (Exception ex) { Log("Did not restart as admin: " + ex.Message); ShowLog(); }
+            catch (Exception ex) { Log("Did not restart as admin: " + ex.Message); }
         }
 
         /// <summary>The whole log onto the clipboard, ready to paste into a message.</summary>
@@ -4098,7 +4120,6 @@ namespace PowerDial
                     "removed until every one of them has been. The activity log says which " +
                     "ones failed; some need administrator rights.",
                     "Reset stopped", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                ShowLog();
                 return;
             }
 
@@ -4108,7 +4129,6 @@ namespace PowerDial
                 _poll.Start();
                 _tick.Start();
                 StartChargeLimitChecks();
-                ShowLog();
                 return;
             }
             History.DeleteAll();
@@ -4143,17 +4163,6 @@ namespace PowerDial
             if (bytes >= 1048576) return (bytes / 1048576.0).ToString("0.0") + " MB";
             if (bytes >= 1024) return (bytes / 1024.0).ToString("0") + " KB";
             return bytes + " bytes";
-        }
-
-        void ShowLog()
-        {
-            if (_logToggle != null && !_logToggle.Expanded)
-            {
-                _logToggle.Expanded = true;
-                _logBox.Visible = true;
-                _logToggle.Invalidate();
-                _root.PerformLayout();
-            }
         }
 
         /// <summary>

@@ -23,7 +23,7 @@ namespace PowerDial
                 }
                 RefreshProcesses();
             }
-            catch (Exception ex) { Log("Could not review background apps: " + ex.Message); ShowLog(); }
+            catch (Exception ex) { Log("Could not review background apps: " + ex.Message); }
         }
     }
 }

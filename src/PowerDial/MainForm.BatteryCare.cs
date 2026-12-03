@@ -8,11 +8,14 @@ namespace PowerDial
 {
     public sealed partial class MainForm
     {
-        BatteryCareCard _careCard;
-        ChargeLimitCard _chargeLimit;
-        ChargeLimitCard _chargeSummary;
+        ChargeLevelsCard _levelsCard;      // Battery use: time spent low, high and between
+        CapacityTrendCard _trendCard;      // Battery health: capacity over 90 days
+        CareRoutineCard _routineCard;      // Battery health: what to do about it
+        ChargeLimitCard _chargeLimit;      // Settings, and only on HP OMEN firmware that has one
         Timer _chargeLimitPoll;
         string _lastChargeLimitIssue;
+        string _chargeLimitStatus = "";    // the last status line, for the Overview summary
+        bool _chargeLimitIssue;
         bool _dischargingToLimit;
         long _dischargeAcDeadline;
         const int ChargeLimitPollMs = 5000;
@@ -25,21 +28,21 @@ namespace PowerDial
 
         void BuildBatteryCare()
         {
-            _careCard = new BatteryCareCard { Width = W, Margin = new Padding(0, 0, 0, 10) };
-            _careCard.ChargingHelp.Click += (s, e) => OpenCareSource(BatteryCare.ChargingUrl);
-            _careCard.Evidence.Click += (s, e) => OpenCareSource(BatteryCare.CareUrl);
-            _careCard.Export.Click += (s, e) => ExportBatteryCare();
+            _levelsCard = new ChargeLevelsCard { Width = W, Margin = new Padding(0, 0, 0, 10) };
+            _trendCard = new CapacityTrendCard { Width = W, Margin = new Padding(0, 0, 0, 10) };
+            _routineCard = new CareRoutineCard { Width = W, Margin = new Padding(0, 0, 0, 10) };
+            _routineCard.ChargingHelp.Click += (s, e) => OpenCareSource(BatteryCare.ChargingUrl);
+            _routineCard.Evidence.Click += (s, e) => OpenCareSource(BatteryCare.CareUrl);
+            _root.Controls.Add(Place("charge", _levelsCard));
+            _root.Controls.Add(Place("health", _trendCard));
+            _root.Controls.Add(Place("health", _routineCard));
+
             if (OmenChargeControl.IsSupported())
             {
+                // A setting that writes to the machine, so it lives with the other settings.
+                // Overview says in one line whether it is being held, and links here.
                 _chargeLimit = new ChargeLimitCard(Config.Current) { Width = W, Margin = new Padding(0, 0, 0, 12) };
-                _root.Controls.Add(Place("charge", _chargeLimit));
-                _chargeSummary = new ChargeLimitCard(Config.Current, compact: true) { Width = W, Margin = _chargeLimit.Margin };
-                _root.Controls.Add(Place("overview", _chargeSummary));
-                _root.Controls.SetChildIndex(_chargeSummary, _root.Controls.GetChildIndex(_cardStatus) + 1);
-                _root.Controls.SetChildIndex(_bottomPad, _root.Controls.Count - 1);
-                _chargeSummary.Configure.Click += (s, e) => SetPage("charge");
-                _chargeSummary.Toggle.Click += (s, e) => ToggleChargeLimit();
-                _chargeSummary.Discharge.Click += (s, e) => RequestDischargeStop();
+                _root.Controls.Add(Place("advanced", _chargeLimit));
                 _chargeLimit.Apply.Click += (s, e) => { if (SaveChargeRange()) UpdateChargeLimit(); };
                 _chargeLimit.Toggle.Click += (s, e) => ToggleChargeLimit();
                 _chargeLimit.Discharge.Click += (s, e) => RequestDischargeStop();
@@ -50,8 +53,6 @@ namespace PowerDial
                     UpdateChargeLimit();
                 };
             }
-            _root.Controls.Add(Place("health", _careCard));
-            _root.Controls.SetChildIndex(_careCard, _root.Controls.GetChildIndex(_cardHealth) + 1);
         }
 
         bool SaveChargeRange()
@@ -74,7 +75,6 @@ namespace PowerDial
                 return false;
             }
             _chargeLimit.UpdatePending();
-            _chargeSummary.RefreshRange();
             return true;
         }
 
@@ -131,11 +131,9 @@ namespace PowerDial
             if (_chargeLimit == null || _quitting) return;
             var power = BatteryMonitor.ReadChargeStatus();
             _chargeLimit.ShowCharge(power.Percent);
-            _chargeSummary.ShowCharge(power.Percent);
             var config = Config.Current;
             _chargeLimit.Toggle.Text = !_elevated && OmenChargeControl.NeedsControl(config) ? "Run as administrator" :
                 config.OmenChargeLimitEnabled ? "Disable charge limit" : "Enable charge limit";
-            _chargeSummary.Toggle.Text = _chargeLimit.Toggle.Text;
             if (_tray != null)
                 _tray.Text = !_elevated && OmenChargeControl.NeedsControl(config)
                     ? "PowerDial - charge control needs administrator access" : "PowerDial";
@@ -175,7 +173,6 @@ namespace PowerDial
         void ShowDischargeStop(bool active)
         {
             _chargeLimit.ShowStop(active);
-            _chargeSummary.ShowStop(active);
         }
 
         void RequestDischargeStop()
@@ -276,9 +273,10 @@ namespace PowerDial
         void SetChargeLimitStatus(string status, bool issue = false)
         {
             if (_chargeLimit != null) _chargeLimit.Status.Text = status;
-            if (_chargeSummary != null) _chargeSummary.Status.Text = status;
             if (issue && _lastChargeLimitIssue != status) Log(status);
             _lastChargeLimitIssue = issue ? status : null;
+            _chargeLimitStatus = status;
+            _chargeLimitIssue = issue;
         }
 
         void StartChargeLimitChecks()
@@ -309,9 +307,14 @@ namespace PowerDial
             _chargeLimitPoll = null;
         }
 
+        /// <summary>
+        /// Fill the charge-levels card on Battery use and the two care cards on Battery
+        /// health. One pass over the history serves all three, and only for the page that
+        /// is showing - it is a full read of the recorded points.
+        /// </summary>
         void RefreshBatteryCare()
         {
-            if (_careCard == null || _page != "health") return;
+            if (_levelsCard == null || (_page != "charge" && _page != "health")) return;
             long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             if (Machine.HasBattery)
             {
@@ -324,7 +327,8 @@ namespace PowerDial
                     _careMinute = now / 60;
                 }
             }
-            _careCard.UpdateData(Machine.HasBattery, _bat.StatusValid, _careExposure, _careTrend);
+            _levelsCard.UpdateData(Machine.HasBattery, _bat.StatusValid, _careExposure);
+            _trendCard.UpdateData(Machine.HasBattery, _careTrend);
         }
 
         void OpenCareSource(string url)
@@ -344,7 +348,7 @@ namespace PowerDial
                     File.WriteAllText(dialog.FileName, BatteryCare.Csv(History.All()));
                     Log("Battery health CSV saved to " + dialog.FileName + ". Includes retained readings; blank capacity fields were not measured.");
                 }
-                catch (Exception ex) { Log("Battery health export failed: " + ex.Message); ShowLog(); }
+                catch (Exception ex) { Log("Battery health export failed: " + ex.Message); }
             }
         }
     }

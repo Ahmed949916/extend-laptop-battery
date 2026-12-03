@@ -149,6 +149,9 @@ namespace PowerDial
     {
         readonly List<NavItem> _items = new List<NavItem>();
         int _index = -1;
+        int _next;                 // where the next entry or group label goes
+        const int ItemPitch = 42;
+        const int GroupPitch = 30;
 
         /// <summary>Raised when the chosen section changes, however it was chosen.</summary>
         public event EventHandler SelectionChanged;
@@ -160,6 +163,30 @@ namespace PowerDial
             Padding = new Padding(12, 16, 12, 12);
             AccessibleRole = AccessibleRole.PageTabList;
             AccessibleName = "Sections";
+            _next = Padding.Top;
+        }
+
+        /// <summary>The bottom of the last entry, so whatever sits at the foot of the rail
+        /// can tell when the window is too short for both and step aside.</summary>
+        public int ItemsBottom { get { return _next; } }
+
+        /// <summary>
+        /// A label over the entries that follow. Not an entry: it cannot be chosen, the
+        /// arrow keys pass over it, and it is drawn quieter than any page name so it reads
+        /// as a heading for the group rather than one more place to go.
+        /// </summary>
+        public void AddGroup(string label)
+        {
+            _next += 8;
+            Controls.Add(new Label {
+                Text = label, AutoSize = false, UseMnemonic = false,
+                Location = new Point(Padding.Left + 12, _next),
+                Size = new Size(Width - Padding.Left - Padding.Right - 12, GroupPitch - 8),
+                Font = Theme.Small, ForeColor = Theme.Mute, BackColor = Theme.Sidebar,
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+                AccessibleRole = AccessibleRole.StaticText
+            });
+            _next += GroupPitch - 8;
         }
 
         public string Selected
@@ -172,9 +199,10 @@ namespace PowerDial
         {
             NavItem it = new NavItem {
                 Key = key, Text = label,
-                Location = new Point(Padding.Left, Padding.Top + _items.Count * 42),
+                Location = new Point(Padding.Left, _next),
                 Width = Width - Padding.Left - Padding.Right
             };
+            _next += ItemPitch;
             NavItem local = it;
             it.Click += (s, e) => Choose(_items.IndexOf(local), true);
             it.PreviewKeyDown += (s, e) => Arrow(e);

@@ -6,14 +6,23 @@ sealed partial class SelfTest
 {
     static void RefreshChecks()
     {
-        using (ModeSummaryCard card = new ModeSummaryCard { Width = 360, Height = 264, Known = true, Blurb = "Battery saver" })
+        // The Overview summary replaced the power-mode card this used to measure. The rule
+        // it guards is the same: measuring must not resize the card, or everything under it
+        // moves before the caller has decided anything.
+        using (OverviewSummaryCard card = new OverviewSummaryCard { Width = 648, Height = 264 })
         using (Bitmap bitmap = new Bitmap(1, 1))
         using (Graphics graphics = Graphics.FromImage(bitmap))
         {
+            card.Add("Power mode", "Power modes").Text = "Battery saver is in use.";
+            card.Add("Charge limit", "Settings").Shown = false;
+            card.Add("Apps", "Apps").Text = "Busiest: explorer, 2.0 s of processor time in the last 60 s.";
             int resizeEvents = 0;
             card.SizeChanged += (s, e) => resizeEvents++;
             int measured = card.MeasureHeight(graphics);
-            Check("measuring the power-mode card does not expose its background", measured > 0 && card.Height == 264 && resizeEvents == 0);
+            Check("measuring the Overview summary does not resize it", measured > 0 && card.Height == 264 && resizeEvents == 0);
+            card.Fit();
+            Check("the Overview summary fits its shown rows and hides the rest", card.Height == measured &&
+                card.Lines[0].Go.Visible && !card.Lines[1].Go.Visible && card.Lines[2].Go.Visible);
         }
         Check("refresh guards block mouse clicks and keyboard actions", RefreshInputGate.IsInteraction(0x201, 0) &&
             RefreshInputGate.IsInteraction(0x202, 0) && RefreshInputGate.IsInteraction(0x100, 0));

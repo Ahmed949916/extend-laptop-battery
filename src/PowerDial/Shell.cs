@@ -13,11 +13,22 @@ namespace PowerDial
     /// nothing else. One control per entry means one name, one role and one selected
     /// state each, which is what makes the sidebar navigable without a mouse or a screen.
     /// </summary>
+    /// <summary>The pictogram beside a sidebar entry. Drawn, like ButtonIcons, so the
+    /// sidebar never depends on an icon font being installed.</summary>
+    public enum NavGlyph { None, Home, Drain, Cell, Bars, Grid, Dial, Sliders, Wrench }
+
     public sealed class NavItem : Control
     {
         /// <summary>Stable id the form switches on - never the label, which is wording and
         /// will change.</summary>
         public string Key = "";
+
+        /// <summary>
+        /// What the entry looks like at a glance. Eight words in one column of one weight
+        /// read as a list to be scanned top to bottom every time; a shape per page is what
+        /// lets the eye land on Battery health without reading the four entries above it.
+        /// </summary>
+        public NavGlyph Glyph;
 
         bool _hot;
         bool _current;
@@ -130,9 +141,133 @@ namespace PowerDial
             Color fg = _current ? Theme.Lead : (_hot ? Theme.Text : Theme.Dim);
             Font f = _current ? Theme.Section : Theme.Body;
             SizeF ts = g.MeasureString(Text, f);
-            Theme.Str(g, Text, f, fg, 16, (Height - ts.Height) / 2f);
+            int textX = 16;
+            if (Glyph != NavGlyph.None)
+            {
+                // The icon is a step quieter than its label unless the entry is current,
+                // so the column of shapes guides the eye without competing with the words.
+                float s = LogicalToDeviceUnits(16);
+                Color ic = _current ? Theme.Lead : (_hot ? Theme.Dim : Theme.Mute);
+                DrawGlyph(g, Glyph, new RectangleF(16, (Height - s) / 2f, s, s), ic);
+                textX = 16 + (int)s + 12;
+            }
+            Theme.Str(g, Text, f, fg, textX, (Height - ts.Height) / 2f);
 
             if (Focused && Theme.KeyboardNav) Theme.FocusRing(g, ClientRectangle, 6);
+        }
+
+        /// <summary>
+        /// One outline pictogram on a 16-unit grid, in the stroke ButtonIcons uses, so the
+        /// sidebar and the buttons look drawn by the same hand. Each shape is the thing the
+        /// page is about: the drain curve, the cell and how full it can get, the dial.
+        /// </summary>
+        static void DrawGlyph(Graphics g, NavGlyph glyph, RectangleF bounds, Color color)
+        {
+            System.Drawing.Drawing2D.GraphicsState state = g.Save();
+            try
+            {
+                g.TranslateTransform(bounds.X, bounds.Y);
+                g.ScaleTransform(bounds.Width / 16, bounds.Height / 16);
+                using (Pen pen = new Pen(color, 1.5f))
+                using (SolidBrush fill = new SolidBrush(color))
+                {
+                    pen.StartCap = System.Drawing.Drawing2D.LineCap.Round;
+                    pen.EndCap = System.Drawing.Drawing2D.LineCap.Round;
+                    pen.LineJoin = System.Drawing.Drawing2D.LineJoin.Round;
+                    switch (glyph)
+                    {
+                        case NavGlyph.Home:
+                            g.DrawLines(pen, new PointF[] {
+                                new PointF(2, 7.5f), new PointF(8, 2), new PointF(14, 7.5f) });
+                            g.DrawLines(pen, new PointF[] {
+                                new PointF(3.5f, 6.5f), new PointF(3.5f, 14), new PointF(12.5f, 14), new PointF(12.5f, 6.5f) });
+                            g.DrawLine(pen, 8, 14, 8, 10);
+                            break;
+                        case NavGlyph.Drain:
+                            // charge falling over time, on its axis
+                            g.DrawLines(pen, new PointF[] {
+                                new PointF(2, 2), new PointF(2, 14), new PointF(14, 14) });
+                            g.DrawLines(pen, new PointF[] {
+                                new PointF(4.5f, 4), new PointF(7.5f, 6.5f), new PointF(10, 6), new PointF(13.5f, 11) });
+                            break;
+                        case NavGlyph.Cell:
+                            // a battery and how much of it is still usable
+                            g.DrawRectangle(pen, 1.5f, 4.5f, 11.5f, 7);
+                            g.DrawLine(pen, 14.5f, 7, 14.5f, 9);
+                            g.FillRectangle(fill, 3.5f, 6.5f, 6, 3);
+                            break;
+                        case NavGlyph.Bars:
+                            g.DrawLine(pen, 3.5f, 14, 3.5f, 9);
+                            g.DrawLine(pen, 8, 14, 8, 3);
+                            g.DrawLine(pen, 12.5f, 14, 12.5f, 6.5f);
+                            break;
+                        case NavGlyph.Grid:
+                            g.DrawRectangle(pen, 2, 2, 5, 5);
+                            g.DrawRectangle(pen, 9, 2, 5, 5);
+                            g.DrawRectangle(pen, 2, 9, 5, 5);
+                            g.DrawRectangle(pen, 9, 9, 5, 5);
+                            break;
+                        case NavGlyph.Dial:
+                            g.DrawArc(pen, 1.5f, 3, 13, 13, 160, 220);
+                            g.DrawLine(pen, 8, 9.5f, 11.5f, 5.5f);
+                            g.FillEllipse(fill, 6.6f, 8.1f, 2.8f, 2.8f);
+                            break;
+                        case NavGlyph.Sliders:
+                            g.DrawLine(pen, 2, 5, 14, 5);
+                            g.DrawLine(pen, 2, 11, 14, 11);
+                            g.FillEllipse(fill, 8.5f, 3, 4, 4);
+                            g.FillEllipse(fill, 3.5f, 9, 4, 4);
+                            break;
+                        case NavGlyph.Wrench:
+                            g.DrawLine(pen, 2.5f, 13.5f, 8.5f, 7.5f);
+                            g.DrawArc(pen, 7.5f, 1.5f, 7, 7, 0, 270);
+                            break;
+                    }
+                }
+            }
+            finally { g.Restore(state); }
+        }
+    }
+
+    /// <summary>
+    /// A group heading in the sidebar: a label and a hairline running to the edge, or just
+    /// the hairline. The rule is what makes the groups read as groups - the faint label it
+    /// replaced sat in the gap between entries and looked like one more entry, dimmed.
+    /// </summary>
+    sealed class NavRule : Control
+    {
+        public NavRule()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+                     ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+            BackColor = Theme.Sidebar;
+            TabStop = false;
+            AccessibleRole = AccessibleRole.Separator;
+        }
+
+        protected override void OnTextChanged(EventArgs e)
+        {
+            AccessibleName = Text;
+            if (Text.Length > 0) AccessibleRole = AccessibleRole.StaticText;
+            base.OnTextChanged(e);
+            Invalidate();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            Theme.Quality(g);
+            g.Clear(BackColor);
+            float mid = Height / 2f;
+            float x = 0;
+            if (Text.Length > 0)
+            {
+                SizeF ts = g.MeasureString(Text, Theme.Small);
+                Theme.Str(g, Text, Theme.Small, Theme.Mute, 0, mid - ts.Height / 2f);
+                x = ts.Width + 6;
+            }
+            using (Pen p = new Pen(Theme.Edge, 1))
+                g.DrawLine(p, x, (int)mid, Width - 1, (int)mid);
         }
     }
 
@@ -177,16 +312,27 @@ namespace PowerDial
         /// </summary>
         public void AddGroup(string label)
         {
-            _next += 8;
-            Controls.Add(new Label {
-                Text = label, AutoSize = false, UseMnemonic = false,
-                Location = new Point(Padding.Left + 12, _next),
-                Size = new Size(Width - Padding.Left - Padding.Right - 12, GroupPitch - 8),
-                Font = Theme.Small, ForeColor = Theme.Mute, BackColor = Theme.Sidebar,
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
-                AccessibleRole = AccessibleRole.StaticText
+            _next += 12;
+            Controls.Add(new NavRule {
+                Text = label,
+                Location = new Point(Padding.Left + 16, _next),
+                Size = new Size(Width - Padding.Left - Padding.Right - 16, GroupPitch - 8),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
             });
-            _next += GroupPitch - 8;
+            _next += GroupPitch - 6;
+        }
+
+        /// <summary>A rule with no label: sets the entries below apart from the groups above
+        /// without pretending they are a group of their own.</summary>
+        public void AddDivider()
+        {
+            _next += 10;
+            Controls.Add(new NavRule {
+                Location = new Point(Padding.Left + 16, _next),
+                Size = new Size(Width - Padding.Left - Padding.Right - 16, 9),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+            });
+            _next += 14;
         }
 
         public string Selected

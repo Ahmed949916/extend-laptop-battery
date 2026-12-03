@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace PowerDial
@@ -72,12 +73,12 @@ namespace PowerDial
         // where the label has moved on - "charge" is Battery use, "advanced" is Settings.
         static readonly (string Key, string Label, string Subtitle, string Group, bool NeedsBattery)[] Pages = {
             ("overview", "Overview", "", "", false),
-            ("charge", "Battery use", "How fast the battery drains, and how charge has moved.", "See", true),
-            ("health", "Battery health", "How much capacity is left, and how to keep it.", "See", true),
-            ("results", "Results", "What your changes have done to power draw, measured on this PC.", "See", true),
-            ("apps", "Apps", "What is keeping the processor or graphics chip busy.", "See", false),
-            ("modes", "Power modes", "Pick a mode, or let one switch on at low battery.", "Change", true),
-            ("advanced", "Settings", "Suggested fixes, charge limit, Windows power settings and alerts.", "Change", false),
+            ("charge", "Battery use", "How fast the battery drains, and how charge has moved.", "Measured on this PC", true),
+            ("health", "Battery health", "How much capacity is left, and how to keep it.", "Measured on this PC", true),
+            ("results", "Results", "What your changes have done to power draw, measured on this PC.", "Measured on this PC", true),
+            ("apps", "Apps", "What is keeping the processor or graphics chip busy.", "Measured on this PC", false),
+            ("modes", "Power modes", "Pick a mode, or let one switch on at low battery.", "Make changes", true),
+            ("advanced", "Settings", "Suggested fixes, charge limit, Windows power settings and alerts.", "Make changes", false),
             ("diagnostics", "Troubleshooting", "What this app changed, admin rights, your data, and starting over.", "", false)
         };
 
@@ -1076,6 +1077,50 @@ namespace PowerDial
         /// </summary>
         void ShowPage(string key)
         {
+            // Switching shows or hides some forty cards one at a time, and the refreshes
+            // that follow resize several of them. Each of those reflowed and repainted the
+            // column on its own, so for a split second the window showed half of one page
+            // over half of another. Freeze drawing and layout for the whole switch, then
+            // paint the finished page once.
+            FreezeColumn();
+            try { ShowPageCore(key); }
+            finally
+            {
+                _root.AutoScrollPosition = Point.Empty;
+                ThawColumn();
+            }
+        }
+
+        /// <summary>
+        /// Stop the column laying out and painting until the matching ThawColumn, which
+        /// lays it out once and paints the result once. Nested calls count, so ShowPage
+        /// can call Relayout inside its own freeze without Relayout thawing it early.
+        /// </summary>
+        void FreezeColumn()
+        {
+            if (_frozen++ == 0 && _root.IsHandleCreated)
+                SendMessage(_root.Handle, WmSetRedraw, IntPtr.Zero, IntPtr.Zero);
+            _root.SuspendLayout();
+        }
+
+        void ThawColumn()
+        {
+            _root.ResumeLayout(true);
+            if (--_frozen > 0 || !_root.IsHandleCreated) return;
+            SendMessage(_root.Handle, WmSetRedraw, new IntPtr(1), IntPtr.Zero);
+            _root.Invalidate(true);
+            _root.Update();
+        }
+
+        int _frozen;
+        const int WmSetRedraw = 0x000B;
+
+        [DllImport("user32.dll")]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+        void ShowPageCore(string key)
+        {
             // A page this PC does not offer - a battery page on a desktop, or a section
             // remembered from another machine - opens Overview instead.
             int index = Array.FindIndex(Pages, page => page.Key == key);
@@ -1147,6 +1192,10 @@ namespace PowerDial
             _root.Size = new Size(Math.Max(80, ClientSize.Width - Rail),
                                   Math.Max(80, ClientSize.Height - _chrome.Height));
 
+            // Sized first, so the refreshes below measure their text at the width the page
+            // will be shown at - Relayout only sizes the page that is open.
+            Relayout();
+
             // RefreshBasic fills the three Results cards and the result line on Overview -
             // one pass over the history serves all four. It is a page switch, not the poll,
             // so the file read is cheap enough to do here.
@@ -1157,7 +1206,6 @@ namespace PowerDial
             else if (key == "charge") { RefreshHistory(true); RefreshSessions(); RefreshBatteryCare(); }
             else if (key == "health") RefreshAnalytics();
             else if (key == "advanced") RefreshBatteryTools();
-            Relayout();
             _root.AutoScrollPosition = Point.Empty;
         }
 
@@ -1218,6 +1266,23 @@ namespace PowerDial
         /// pixels below it that only scrolled. One list now, and nothing is hidden behind a
         /// mode - every section is one click away from every other.
         /// </summary>
+        /// <summary>The sidebar pictogram for a page, by key.</summary>
+        static NavGlyph GlyphOf(string key)
+        {
+            switch (key)
+            {
+                case "overview":    return NavGlyph.Home;
+                case "charge":      return NavGlyph.Drain;
+                case "health":      return NavGlyph.Cell;
+                case "results":     return NavGlyph.Bars;
+                case "apps":        return NavGlyph.Grid;
+                case "modes":       return NavGlyph.Dial;
+                case "advanced":    return NavGlyph.Sliders;
+                case "diagnostics": return NavGlyph.Wrench;
+                default:            return NavGlyph.None;
+            }
+        }
+
         void BuildRail()
         {
             _nav = new NavRail {
@@ -1234,8 +1299,9 @@ namespace PowerDial
             {
                 if (!Offered(i)) continue;
                 if (Pages[i].Group.Length > 0 && Pages[i].Group != group) _nav.AddGroup(Pages[i].Group);
+                else if (Pages[i].Group.Length == 0 && group.Length > 0) _nav.AddDivider();
                 group = Pages[i].Group;
-                _nav.Add(Pages[i].Key, Pages[i].Label);
+                _nav.Add(Pages[i].Key, Pages[i].Label).Glyph = GlyphOf(Pages[i].Key);
                 _offered.Add(Pages[i].Key);
             }
             _nav.SelectionChanged += (s, e) => SetPage(_nav.Selected);
@@ -2444,7 +2510,19 @@ namespace PowerDial
         void Relayout()
         {
             if (_root == null) return;
+            FreezeColumn();
+            try { RelayoutCore(); }
+            finally { ThawColumn(); }
+        }
 
+        /// <summary>
+        /// Size the column to the window. Runs on every step of a resize drag, so it sizes
+        /// only the page that is open: every card refits its text when its width changes,
+        /// and doing that for all forty - most of them on hidden pages - on every step is
+        /// what made resizing stutter. A hidden page is sized when ShowPage opens it.
+        /// </summary>
+        void RelayoutCore()
+        {
             // Everything to the right of the sidebar is the page, so the column measures
             // against what is left of the window rather than the whole of it.
             bool compact = ClientSize.Width < W + Rail + 34;
@@ -2490,13 +2568,18 @@ namespace PowerDial
             _wattsStrip.Width = w;
             _readout.Left = Chrome + extra / 2;
             if (_pageTitle != null) { _pageTitle.Width = w; _pageTitle.Fit(); }
-            foreach (ModeCard mc in _modeCards) mc.Width = w;
-            ReflowModeCards();
+            if (_page == "modes")
+            {
+                foreach (ModeCard mc in _modeCards) mc.Width = w;
+                ReflowModeCards();
+            }
             _wattsStrip.Left = _readout.Left;
 
             foreach (Control c in _root.Controls)
             {
                 if (c == null) continue;
+                string home;
+                if (_home.TryGetValue(c, out home) && home != EveryPage && home != _page) continue;
                 // a button keeps the width its label needs - stretching Run as admin
                 // across the whole column made it look like the primary action
                 if (c is PillButton) continue;
@@ -2517,8 +2600,6 @@ namespace PowerDial
 
             if (_watchList != null)
                 foreach (Control line in _watchList.Controls) line.Width = _watchList.Width;
-
-            _root.PerformLayout();
         }
 
         /// <summary>

@@ -854,6 +854,10 @@ namespace PowerDial
             public bool Shown = true;
 
             public PillButton Go;
+
+            /// <summary>The width the label alone needs. Kept apart from Go.Width, which
+            /// Fit sets to the widest shown row so the buttons line up as one column.</summary>
+            public int Natural;
         }
 
         public readonly List<Line> Lines = new List<Line>();
@@ -877,9 +881,10 @@ namespace PowerDial
         {
             Line line = new Line();
             line.Caption = caption;
+            line.Natural = TextRenderer.MeasureText(page, Theme.Title).Width + 40;
             line.Go = new PillButton {
                 Text = page, BackColor = Theme.Panel,
-                Size = new Size(TextRenderer.MeasureText(page, Theme.Title).Width + 40, ButtonH),
+                Size = new Size(line.Natural, ButtonH),
                 AccessibleName = "Open " + page
             };
             Lines.Add(line);
@@ -890,7 +895,7 @@ namespace PowerDial
         int ButtonsW()
         {
             int w = 0;
-            foreach (Line l in Lines) if (l.Shown) w = Math.Max(w, l.Go.Width);
+            foreach (Line l in Lines) if (l.Shown) w = Math.Max(w, l.Natural);
             return w;
         }
 
@@ -933,12 +938,18 @@ namespace PowerDial
                 Theme.Quality(g);
                 int y = Pad;
                 int shown = 0;
+
+                // One width for every button: sized to their own labels they made a ragged
+                // edge down the card, which read as four unrelated controls rather than one
+                // column of ways into the other pages.
+                int bw = ButtonsW();
                 foreach (Line l in Lines)
                 {
                     l.Go.Visible = l.Shown;
                     if (!l.Shown) continue;
                     if (shown > 0) y += RowGap * 2 + 1;
                     int rh = RowHeight(g, l);
+                    l.Go.Width = bw;
                     l.Go.Location = new Point(Width - Pad - l.Go.Width, y + (rh - ButtonH) / 2);
                     y += rh;
                     shown++;

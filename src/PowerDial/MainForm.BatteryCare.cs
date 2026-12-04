@@ -12,11 +12,13 @@ namespace PowerDial
         CapacityTrendCard _trendCard;      // Battery health: capacity over 90 days
         CareRoutineCard _routineCard;      // Battery health: what to do about it
         ChargeLimitCard _chargeLimit;      // Settings, and only on HP OMEN firmware that has one
+        FirmwarePolicyCard _firmwarePolicy;
         Timer _chargeLimitPoll;
         string _lastChargeLimitIssue;
         string _chargeLimitStatus = "";    // the last status line, for the Overview summary
         bool _chargeLimitIssue;
-        bool _dischargingToLimit;
+        bool _dischargingToLimit, _supportsPluggedDischarge;
+        long _nextDischargeProbe;
         long _dischargeAcDeadline;
         const int ChargeLimitPollMs = 5000;
         const int PowerBroadcast = 0x0218, PowerSuspend = 0x0004, PowerStatusChanged = 0x000A, ResumeAutomatic = 0x0012;
@@ -53,6 +55,14 @@ namespace PowerDial
                     _chargeLimitPoll.Interval = ChargeLimitPollMs;
                     UpdateChargeLimit();
                 };
+            }
+            else if (Machine.HasBattery)
+            {
+                _firmwarePolicy = new FirmwarePolicyCard(_elevated, RelaunchElevated, () => {
+                    _root.ScrollControlIntoView(_alertsCard);
+                    _alertsCard.Charge.Focus();
+                }) { Width = W, Margin = new Padding(0, 0, 0, 12) };
+                _root.Controls.Add(Place("advanced", _firmwarePolicy));
             }
         }
 
@@ -133,7 +143,19 @@ namespace PowerDial
             var power = BatteryMonitor.ReadChargeStatus();
             _chargeLimit.ShowCharge(power.Percent);
             var config = Config.Current;
+            if (_elevated && Environment.TickCount64 >= _nextDischargeProbe && !config.OmenDischargeOwned)
+            {
+                bool firstProbe = _nextDischargeProbe == 0;
+                _nextDischargeProbe = Environment.TickCount64 + 60000;
+                try { _supportsPluggedDischarge = OmenChargeControl.DetectPluggedInDischarge(); }
+                catch (Exception ex)
+                {
+                    if (_supportsPluggedDischarge || firstProbe) Log("Plugged-in discharge probe: " + ex.Message);
+                    _supportsPluggedDischarge = false;
+                }
+            }
             _chargeLimit.ShowNeedsAdmin(!_elevated, config.OmenChargeLimitEnabled);
+            _chargeLimit.Cycling.Enabled = _elevated && _supportsPluggedDischarge;
             _chargeLimit.Toggle.Text = !_elevated && OmenChargeControl.NeedsControl(config) ? "Run as administrator" :
                 config.OmenChargeLimitEnabled ? "Disable charge limit" : "Enable charge limit";
             if (_tray != null)
@@ -147,7 +169,10 @@ namespace PowerDial
             }
             if (!config.OmenChargeLimitEnabled)
             {
-                if (ReleaseChargeLimit(power.OnAc)) SetChargeLimitStatus("Charge limit off.");
+                if (ReleaseChargeLimit(power.OnAc))
+                    SetChargeLimitStatus(!_elevated ? "Charge limit off. Run as administrator to check plugged-in discharge." :
+                        _supportsPluggedDischarge ? "Charge limit off. Plugged-in discharge is available." :
+                        "Charge limit off. Plugged-in discharge could not be confirmed.");
                 return;
             }
             if (!_elevated)
@@ -164,12 +189,13 @@ namespace PowerDial
             {
                 string status = OmenChargeControl.Enforce(config, power.Percent.Value, power.Charging,
                     OmenChargeControl.ReadMode, OmenChargeControl.SetPaused, Config.TrySave, out bool confirmedPause);
+                if (!_supportsPluggedDischarge) status += " · Plugged-in discharge unavailable.";
                 if (config.ChargeDischargeStopped) status += " · Discharge stopped. Re-enable the limit to restart.";
                 SetChargeLimitStatus(status, issue: status.StartsWith("Waiting", StringComparison.Ordinal));
-                if (confirmedPause && OmenChargeControl.CanStartDischarge(config, power.OnAc, power.Percent))
+                if (_supportsPluggedDischarge && confirmedPause && OmenChargeControl.CanStartDischarge(config, power.OnAc, power.Percent))
                     StartDischarge(config);
             }
-            catch (Exception ex) { SetChargeLimitStatus("Charge limit pending. " + ex.Message, issue: true); }
+            catch (Exception ex) { SetChargeLimitStatus("Charge limit pending. " + ex.Message + " Charge reminders are available in Settings.", issue: true); }
         }
 
         void ShowDischargeStop(bool active)

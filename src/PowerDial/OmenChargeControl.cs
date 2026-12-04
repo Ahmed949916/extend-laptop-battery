@@ -26,6 +26,17 @@ namespace PowerDial
                 && Equals(bios.GetValue("BIOSVersion"), "F.24");
         }
 
+        // A charge cap alone is insufficient evidence for forcing the adapter offline.
+        // This command is verified only on this board/BIOS and needs a responding
+        // mode channel. Detection only reads it. Actual transitions have separate
+        // firmware and Windows power-source confirmation in UpdateDischarge.
+        internal static bool DetectPluggedInDischarge()
+        {
+            if (!IsSupported()) return false;
+            byte mode = ReadMode();
+            return mode <= 1 || IsDischarge(mode) || mode == Paused;
+        }
+
         internal static bool ShouldHold(bool held, int percent, int resume, int pause)
         {
             return percent >= pause || (held && percent > resume);

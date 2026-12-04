@@ -1018,6 +1018,7 @@ namespace PowerDial
             order.AddRange(_modeCards); order.Add(_automationCard); order.Add(_profileRow);
             order.Add(fixHead); order.Add(_fixCard);
             if (_chargeLimit != null) order.Add(_chargeLimit);
+            if (_firmwarePolicy != null) order.Add(_firmwarePolicy);
             OrderColumn(order);
 
             // Four identical buttons said nothing about what any of them would do. The
@@ -1218,7 +1219,7 @@ namespace PowerDial
         {
             List<string> parts = new List<string>();
             parts.Add("Suggested fixes");
-            if (_chargeLimit != null) parts.Add("the charge limit");
+            if (_chargeLimit != null || _firmwarePolicy != null) parts.Add("the charge limit");
             parts.Add("Windows power settings");
             if (Machine.HasBattery) parts.Add("battery alerts");
             string last = parts[parts.Count - 1];
@@ -1698,7 +1699,8 @@ namespace PowerDial
             // rights at every launch, an enabled limit is not enforced until someone
             // presses Run as administrator on Settings.
             Config c = Config.Current;
-            _sumLimit.Shown = _chargeLimit != null;
+            _sumLimit.Shown = _chargeLimit != null || _firmwarePolicy != null;
+            if (_firmwarePolicy != null) _sumLimit.Text = "Open Settings for firmware charging policies and charge reminders.";
             _sumLimit.Warn = false;
             if (_chargeLimit != null)
             {

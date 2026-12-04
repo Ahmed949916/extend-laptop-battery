@@ -104,7 +104,7 @@ namespace PowerDial
             {
                 state.ChargeSent = true;
                 result.Changed = true;
-                result.Alert = "Charge target reached (" + sample.Percent + "%). This is a reminder; PowerDial cannot stop charging.";
+                result.Alert = "Charge target reached (" + sample.Percent + "%). Unplug now if you want to stop charging.";
             }
 
             bool canCheck = options.DrainAlert && !sample.Ac && sample.Watts.HasValue &&

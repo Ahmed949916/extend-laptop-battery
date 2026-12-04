@@ -19,6 +19,9 @@ namespace PowerDial
 
         internal static void StartElevated()
         {
+            // Agreed to once already, while turning the charge limit on: start through the
+            // task, no prompt. Otherwise, or if the task will not run, ask Windows.
+            if (ElevatedLaunch.IsCurrent() && ElevatedLaunch.TryStart()) return;
             using Process process = Process.Start(new ProcessStartInfo(Application.ExecutablePath)
             {
                 Arguments = WaitFlag,
@@ -30,11 +33,15 @@ namespace PowerDial
         [STAThread]
         static void Main(string[] args)
         {
-            bool waitForTheOldCopy = false;
+            bool waitForTheOldCopy = false, fromTask = false;
             if (args != null)
                 foreach (string a in args)
+                {
                     if (string.Equals(a, WaitFlag, StringComparison.OrdinalIgnoreCase))
                         waitForTheOldCopy = true;
+                    if (string.Equals(a, ElevatedLaunch.FromTaskFlag, StringComparison.OrdinalIgnoreCase))
+                        fromTask = true;
+                }
 
             // A tray app that dies silently is a tray app you cannot debug. Anything
             // unhandled gets written next to the settings snapshot and shown once.
@@ -77,6 +84,17 @@ namespace PowerDial
                     catch (Exception) { }
                     return;
                 }
+
+                // A charge limit that is on is only held by an elevated copy. If the user
+                // already agreed to that once, the task registered then starts one without a
+                // prompt, and this copy steps aside. Never from the task's own copy: if that
+                // is somehow not elevated, handing over again would loop.
+                if (!fromTask && HandOverToElevated())
+                {
+                    mtx.ReleaseMutex();
+                    return;
+                }
+
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
@@ -93,6 +111,16 @@ namespace PowerDial
                     Report(ex, "startup");
                 }
             }
+        }
+
+        static bool HandOverToElevated()
+        {
+            try
+            {
+                return !PowerCfg.IsElevated() && OmenChargeControl.NeedsControl(Config.Current) &&
+                       OmenChargeControl.IsSupported() && ElevatedLaunch.IsCurrent() && ElevatedLaunch.TryStart();
+            }
+            catch { return false; }
         }
 
         static void Report(Exception ex, string where)

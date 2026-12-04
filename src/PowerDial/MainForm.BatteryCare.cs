@@ -19,6 +19,7 @@ namespace PowerDial
         bool _chargeLimitIssue;
         bool _dischargingToLimit, _supportsPluggedDischarge;
         long _nextDischargeProbe;
+        bool? _elevatedLaunchWanted;       // last state SyncElevatedLaunch acted on
         long _dischargeAcDeadline;
         const int ChargeLimitPollMs = 5000;
         const int PowerBroadcast = 0x0218, PowerSuspend = 0x0004, PowerStatusChanged = 0x000A, ResumeAutomatic = 0x0012;
@@ -154,6 +155,7 @@ namespace PowerDial
                     _supportsPluggedDischarge = false;
                 }
             }
+            SyncElevatedLaunch(config);
             _chargeLimit.ShowNeedsAdmin(!_elevated, config.OmenChargeLimitEnabled);
             _chargeLimit.Cycling.Enabled = _elevated && _supportsPluggedDischarge;
             _chargeLimit.Toggle.Text = !_elevated && OmenChargeControl.NeedsControl(config) ? "Run as administrator" :
@@ -196,6 +198,33 @@ namespace PowerDial
                     StartDischarge(config);
             }
             catch (Exception ex) { SetChargeLimitStatus("Charge limit pending. " + ex.Message + " Charge reminders are available in Settings.", issue: true); }
+        }
+
+        /// <summary>
+        /// While elevated, keep the no-prompt start (see <see cref="ElevatedLaunch"/>) in
+        /// step with whether the charge limit needs holding: registered while it does, gone
+        /// once it does not. Off the UI thread - it copies files and runs schtasks - and
+        /// only when the wanted state changes, not on every poll.
+        /// </summary>
+        void SyncElevatedLaunch(Config config)
+        {
+            if (!_elevated) return;
+            bool want = OmenChargeControl.NeedsControl(config);
+            if (_elevatedLaunchWanted == want) return;
+            _elevatedLaunchWanted = want;
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                string failure = null;
+                if (want) failure = ElevatedLaunch.IsCurrent() ? null : ElevatedLaunch.Register();
+                else if (ElevatedLaunch.Exists()) failure = ElevatedLaunch.Remove();
+                else return;
+                string line = failure == null
+                    ? (want ? "PowerDial will start as administrator without asking again while the charge limit is on."
+                            : "Charge limit off: PowerDial no longer starts as administrator by itself.")
+                    : (want ? "Could not set up starting as administrator without asking: " + failure
+                            : "Could not remove the start-as-administrator task: " + failure);
+                try { BeginInvoke(new Action(() => { if (!_quitting) Log(line); })); } catch { }
+            });
         }
 
         void ShowDischargeStop(bool active)

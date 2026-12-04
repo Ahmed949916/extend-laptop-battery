@@ -477,6 +477,14 @@ The pages are the `Pages` array in `MainForm.cs`, grouped by the question being 
 - **No elevation at launch.** An enabled HP OMEN charge limit is not enforced until the user
   presses *Run as administrator* on Settings, and the Overview summary says so in the alert
   colour. `Program.StartElevated` exists only for that button and *Run as admin*.
+  **Once agreed to, it is not asked again** while the limit needs holding: the elevated copy
+  registers a trigger-less, highest-privilege scheduled task (`ElevatedLaunch`) and an
+  unelevated launch hands over to it with no prompt. The task runs a copy in
+  `%ProgramFiles%\PowerDial`, never the user's file - a task that ran a user-writable exe
+  elevated would be a UAC bypass for anything on the machine. A changed user copy (an
+  update) no longer matches and falls back to one UAC prompt, which refreshes it. The task
+  is removed once the limit is off and charging released. `--from-task` stops the handed-to
+  copy handing over again.
 - **`Relayout` stretches the design width to the window** and caps the column at `WMax`.
   Everything is built once at `W`, so the geometry arithmetic stays in one place.
 

@@ -37,7 +37,7 @@ Only the initiating button shows progress. Re-entrant input is briefly gated, la
 updates are batched, and unchanged suggestion/GPU rows are retained. The scan timestamp
 and Overview results update immediately. Power-setting writes retain their controls lock.
 
-**Manage background apps** is available on the Overview app card and on Insights. Both
+**Manage background apps** is available on the Overview app card and on Apps. Both
 open the same guarded review before ending anything.
 It offers only a conservative list of recognised browsers, messaging, media, sync and
 game-launcher apps that were sampled without an open window. Windows processes, services,
@@ -99,6 +99,20 @@ down to 480 pixels and the app review down to 560 pixels (before display scaling
   three calendar months; comparisons use at most 90 days. Capacity recording starts with
   this version and reuses the existing capacity query, with no extra polling or service.
 
+### Charge controls by laptop
+
+Open **Settings** to check the charging policy. PowerDial queries the installed interface before enabling firmware policy changes. A cap can prevent further charging while a battery already above it remains there. Plugged-in discharge requires a separate control.
+
+| Detected interface | Charge limits | Plugged-in discharge |
+| --- | --- | --- |
+| HP OMEN board 8901, BIOS F.24 | Adjustable thresholds | Supported while PowerDial runs with administrator access |
+| Dell Command Configure with a readable primary battery policy | Custom start 50–95%, stop 55–100%, at least five points apart | Unavailable in PowerDial |
+| Lenovo ChargeThreshold with a responding Power Manager driver | Custom start and stop, or Off. The utility applies one policy to all batteries. | Unavailable in PowerDial |
+| HP BIOS Battery Health Manager with a writable Maximize preset | Firmware presets, including an 80% limit. A restart may be required. | Unavailable in PowerDial |
+| Other laptops or unavailable firmware controls | Select **Charge reminders** and enable **Charge-target reminder** at your chosen percentage. Keep PowerDial running in the tray. | Unavailable in PowerDial |
+
+Dell Command Configure must be installed in its standard Program Files location. For Lenovo, put the manufacturer's signed ChargeThreshold.exe in the Lenovo\ChargeThreshold folder under Program Files and install the Lenovo Power Manager driver. **Check again** repeats detection. Firmware policies persist after PowerDial exits. Select a different policy in Settings to change them. [Dell charging options](https://www.dell.com/support/manuals/en-us/command-configure/dcc_rg_4.7/-primarybattchargecfg?guid=guid-681d4efe-eed0-4d0f-b290-afdd74e81765) · [Lenovo ChargeThreshold utility](https://download.lenovo.com/pccbbs/thinkvantage_en/metroapps/Vantage/ChargeThreshold/ChargeThreshold.exe) · [HP Battery Health Manager](https://support.hp.com/us-en/document/ish_10601598-10601583-16)
+
 ### Research behind battery care (reviewed 1 November 2026)
 
 Recent work separates calendar aging from cycling and examines charge level, temperature,
@@ -125,7 +139,7 @@ automatic action. The existing runtime and process modules address energy per ch
 the new care modules address habits and observed capacity over time. Neither promises a
 fixed percentage of additional battery lifespan.
 
-**Battery tools** contains low-charge alerts (20% by default), optional charge-target
+**Settings** contains low-charge alerts (20% by default), optional charge-target
 reminders (80%), and sustained high-drain alerts. Alerts can be snoozed for an hour.
 High-drain detection needs at least 20 prior battery records, excludes the latest ten
 minutes from its baseline, waits five continuous minutes, and has a 30-minute cooldown.
@@ -134,13 +148,13 @@ Windows notification settings may suppress the popup; the Activity log still rec
 Battery-percentage automation is **off until enabled**. The default rule applies Battery
 saver at or below 25%, once per discharge crossing, and re-arms on AC or above 30%.
 Choose Max battery, Battery saver or Balanced and a threshold from 5–50%. Manual setting
-changes pause automation for one hour. Pause, Resume / retry and Undo are on Battery tools.
+changes pause automation for one hour. Pause, Resume / retry and Undo are on Power modes.
 Undo restores only captured battery-side values still matching the automatic change; it
 preserves subsequent manual edits and refuses to write to a different power plan. Failed
 applications are logged and do not retry every poll. Automation runs only while PowerDial
 is running; it does not install a service or enable startup automatically.
 
-**Recent battery sessions** on Insights shows the latest six recorded unplugged segments:
+**Recent battery sessions** in Battery use shows the latest six recorded unplugged segments:
 duration, starting/ending percentage, measured energy where available, average draw,
 modes and busiest sampled app. Sleep gaps, AC and app restarts split segments. Mode
 changes stay within a segment. Older history has no remaining-energy counter, so its
@@ -152,7 +166,7 @@ process sampling runs every minute except on the visible activity pages. Opening
 window refreshes the charts. Battery monitoring retains its 15-second cadence.
 
 Comparison figures are **observed averages**, not proof that a setting caused a saving.
-Insights has an optional **Similar CPU sessions** filter shared with the Overview
+Results has an optional **Similar CPU sessions** filter shared with the Overview
 comparison. It matches the latest qualifying session in the current mode against sessions
 with the same most frequently busiest app and average CPU within 25% (at least 10
 percentage points of one core). Sessions need five consecutive battery records; AC,
@@ -165,72 +179,18 @@ remains separately identified in Diagnostics. History reads all retained monthly
 and battery full-charge capacity refreshes every six hours and on AC transitions; failed
 reads keep the last valid capacity and retry after five minutes.
 
-A sidebar down the left, seven entries, nothing hidden behind a mode. The app opens on
-**Overview** every time rather than restoring whichever page you closed on.
+The sidebar and compact page picker show the pages available on this PC. PowerDial opens on Overview.
 
-**Overview** - the one screen that answers "is anything wrong, and what should I do".
-The battery stated once; the single most worthwhile change with a button that makes it;
-observed draw compared with the settings this laptop started with; the mode in
-effect; and what is keeping the processor busy.
-
-![Power modes](docs/power-modes.png)
-
-*Power modes. The mode in effect carries a tick, a badge and a heavier border, and its
-button is gone - there is nothing to apply. Each card shows what it drew here and over how
-many minutes; a mode with too little recorded says so rather than showing a figure it has
-not earned.*
-
-**Power modes** - five cards, each stating the trade in a sentence, listing what it
-actually changes, and showing what it measured **here**. *Max battery*, *Battery saver*,
-*Balanced*, *Performance*, and **Original settings** - how this laptop was set up before
-PowerDial wrote anything, read from the restore point captured on first run. That last one
-is a profile like any other: you can pick it, it lights up when you are on it, and minutes
-recorded while you are get grouped under it, which is what makes the comparison on Overview
-and Insights possible at all.
-
-![Insights](docs/insights.png)
-
-*Insights. Observed before/after averages, recorded minutes behind each mode, and an
-optional Similar CPU sessions filter. Workload differences can explain the results;
-runtime differences are explicitly labeled as estimates.*
-
-**Insights** - observed averages before and after the last change; averages by mode and
-the span the recording covers; recent battery sessions; draw and charge charts; live CPU
-and memory activity; and the cumulative per-process CPU tally across sessions.
-
-![Recent battery sessions](docs/battery-sessions.png)
-
-*Recent battery sessions. Recorded unplugged segments show charge change, duration,
-energy where measured, average draw, modes, and the busiest sampled app. Sleep gaps and
-restarts split segments. Older records without an energy counter say Energy unavailable.*
-
-![Advanced](docs/advanced.png)
-
-*Advanced. Recommendations include a What was checked list and the scan time. Individual
-power controls below explain their effects and distinguish battery from plugged-in values.*
-
-**Advanced** - every individual power setting with what it does and what it costs, plus the
-full list of what is worth changing.
-
-![Battery health](docs/battery-health.png)
-
-*Battery health. Its own page because it is a fact about the hardware rather than a record
-of your usage, it moves over months rather than minutes, and nothing in the app can act on
-it.*
-
-**Battery health** - how much charge the pack still holds against what it shipped with, and
-the one honest thing there is to say about wear: nothing in this app or in Windows gives
-back capacity that is already gone.
-
-![Battery tools](docs/battery-tools.png)
-
-*Battery tools. Low-charge and sustained high-drain alerts, an optional charge-target
-reminder, and configurable battery-percentage automation. Automation starts disabled;
-Pause, Resume / retry, and Undo automatic change keep it under the user's control.*
-
-**Battery tools** - set alert thresholds, snooze notifications, choose an automatic mode
-and percentage, and manage automatic changes. Charge-target reminders notify the user;
-they do not stop charging. PowerDial must be running for alerts and automation to work.
+| Page | What you will find |
+| --- | --- |
+| Overview | Current battery status, recommendations, active mode and busy apps. |
+| Battery use | Power draw, charge over time, time spent at different charge levels and recent unplugged sessions. |
+| Battery health | Full-charge capacity, the capacity trend and battery care. |
+| Results | Observed before-and-after draw, averages by mode and the similar-session filter. |
+| Apps | CPU and memory rankings, background apps and GPU checks. |
+| Power modes | Profiles and automatic switching at low battery. |
+| Settings | Recommendations, individual power settings, charge limits on supported hardware and smart alerts. |
+| Troubleshooting | Activity log, administrator access, data and recovery tools. |
 
 ![Diagnostics](docs/diagnostics.png)
 
@@ -349,7 +309,7 @@ battery's own energy counter over a 60-second window. That means:
 *Battery saver* / *Balanced* / *Performance*. All of them write the **on-battery side
 only**; a profile never touches plugged-in behaviour.
 
-**Observed averages by mode** on Insights shows what each mode drew during recorded use.
+**Observed averages by mode** in Results shows what each mode drew during recorded use.
 Different workloads can change the ranking, so it does not establish which mode will save
 energy for the same task. Use Similar CPU sessions to narrow the comparison; GPU and display
 activity may still differ. Even disabling boost is a tradeoff: a task may take longer to
@@ -492,10 +452,10 @@ saving.
 be, costing about 300 px of permanent chrome on every page, including the ones that had
 nothing to do with either - and between them they stated the charge, the draw and the time
 left twice on the same screen. Overview says all of it once, and the full process ranking
-lives on Insights.
+lives on Apps.
 
 **Measurements name their own provenance.** A figure is never shown without the recorded
-minutes behind it, and Insights states the span those minutes are drawn from - sixteen
+minutes behind it, and Results states the span those minutes are drawn from - sixteen
 minutes gathered this afternoon and sixteen gathered over three weeks are worth different
 amounts of trust. Processes are ranked in core-seconds and never watts-per-process:
 splitting a measured total by CPU share would be a made-up number, and it would point at

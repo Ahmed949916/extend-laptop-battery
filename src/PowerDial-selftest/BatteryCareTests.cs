@@ -14,6 +14,21 @@ sealed partial class SelfTest
 
     static void BatteryCareChecks()
     {
+        Check("Dell accepts documented boundary ranges", FirmwareChargePolicy.DellPolicy.Range("Custom:50-55") == (50, 55)
+            && FirmwareChargePolicy.DellPolicy.Range("custom:95-100") == (95, 100));
+        Check("Dell rejects invalid or ambiguous thresholds", FirmwareChargePolicy.DellPolicy.Range("Custom:40-70") == null
+            && FirmwareChargePolicy.DellPolicy.Range("Custom:65-69") == null
+            && FirmwareChargePolicy.DellPolicy.Range("Custom:50-101") == null
+            && FirmwareChargePolicy.DellPolicy.Range("Custom") == null);
+        Check("Lenovo decodes hardware status", FirmwareChargePolicy.LenovoPolicy.ParseStatus(
+            "Charge threshold for Battery #1: Start at 40%, Stop at 70%.") == "Custom:40-70");
+        Check("Lenovo recognizes disabled limits", FirmwareChargePolicy.LenovoPolicy.ParseStatus(
+            "Charge threshold for Battery #1: OFF.") == "Off");
+        bool refusedMixed = false;
+        try { FirmwareChargePolicy.LenovoPolicy.ParseStatus("Charge threshold for Battery #1: OFF.\nCharge threshold for Battery #2: Start at 40%, Stop at 70%."); }
+        catch (InvalidOperationException) { refusedMixed = true; }
+        Check("Lenovo protects different per-battery policies", refusedMixed);
+        Check("unrecognized vendor gets reminders without firmware writes", FirmwareChargePolicy.Detect("Example") == null);
         bool hold = false;
         foreach (var sample in new[] { (50, false), (69, false), (70, true), (85, true),
             (69, true), (41, true), (40, false), (39, false), (41, false) })

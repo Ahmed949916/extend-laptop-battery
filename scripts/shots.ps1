@@ -104,12 +104,12 @@ function Save-WindowShot($hWnd, $path) {
 $pages = @(
     @{ File = 'overview.png';    Page = 'Overview' }
     @{ File = 'power-modes.png'; Page = 'Power modes' }
-    @{ File = 'insights.png';    Page = 'Insights' }
-    @{ File = 'battery-sessions.png'; Page = 'Insights, then scroll until Recent battery sessions is fully visible' }
-    @{ File = 'advanced.png';    Page = 'Advanced' }
+    @{ File = 'insights.png';    Page = 'Results' }
+    @{ File = 'battery-sessions.png'; Page = 'Battery use, then scroll until Recent battery sessions is fully visible' }
+    @{ File = 'advanced.png';    Page = 'Settings' }
     @{ File = 'battery-health.png'; Page = 'Battery health' }
-    @{ File = 'battery-tools.png'; Page = 'Battery tools' }
-    @{ File = 'diagnostics.png'; Page = 'Diagnostics' }
+    @{ File = 'battery-tools.png'; Page = 'Settings, then scroll to Smart alerts' }
+    @{ File = 'diagnostics.png'; Page = 'Troubleshooting' }
 )
 
 $hWnd = Get-PowerDialWindow
